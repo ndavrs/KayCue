@@ -243,6 +243,11 @@ final class KayCueTest extends TestCase
         yield 'a null column source' => [['columns' => ['a' => ['type' => 'long', 'source' => null]]]];
         yield 'a column source as a list' => [['columns' => ['a' => ['type' => 'long', 'source' => ['b']]]]];
         yield 'an empty column source' => [['columns' => ['a' => ['type' => 'long', 'source' => '']]]];
+        yield 'null paths' => [['columns' => ['a' => ['type' => 'dynamic', 'paths' => null]]]];
+        yield 'paths as a list' => [['columns' => ['a' => ['type' => 'dynamic', 'paths' => [['b', 'long']]]]]];
+        yield 'a path with an unknown type' => [['columns' => ['a' => ['type' => 'dynamic', 'paths' => ['b' => 'int']]]]];
+        yield 'an invalid path' => [['columns' => ['a' => ['type' => 'dynamic', 'paths' => ['b c' => 'long']]]]];
+        yield 'a path in a long' => [['columns' => ['a' => ['type' => 'long', 'paths' => ['b' => 'long']]]]];
         yield 'a repeated column source' => [['columns' => ['a' => ['type' => 'long', 'source' => 'b'], 'b' => 'long']]];
         yield 'a timespan without a unit' => [['columns' => ['a' => ['type' => 'timespan']]]];
         yield 'a misspelled option' => [['columns' => ['a' => 'long'], 'sorce' => 't']];
@@ -313,6 +318,16 @@ final class KayCueTest extends TestCase
             ->compile('Calls | where ts > datetime(2024-01-01) and d > 1m', 'sqlite');
         self::assertSame([1704067200000, 60], $query->params);
         self::assertEquals([new Column('id', 'long'), new Column('ts', 'datetime'), new Column('d', 'timespan')], $query->columns);
+    }
+
+    public function testSuggestsTheKnownPathsOfADynamicColumn(): void
+    {
+        $paths = ['command' => 'string', 'exit.code' => 'long', "['file-path']" => 'string'];
+        $user = (new KayCue(['Docs' => ['columns' => ['input' => ['type' => 'dynamic', 'paths' => $paths]]]]))
+            ->forUser(['Docs' => ['allRows' => true]]);
+        $items = array_map(static fn($i): array => [$i->insertText, $i->detail], $user->complete('Docs | where input.', 19)->items);
+        self::assertSame([['command', 'string'], ['exit', 'dynamic'], ["['file-path']", 'string']], $items);
+        self::assertSame('code: long', $user->hover('Docs | where input.exit.code', 25)?->title);
     }
 
     public function testColumnsCanHaveAnotherNameInTheDatabase(): void

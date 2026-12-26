@@ -38,16 +38,16 @@ final class Wire
     }
 
     /**
-     * A column is the name of its type, or an array that can also have a unit and a source.
+     * A column is the name of its type, or an array that can also have a unit, a source, and known paths.
      *
-     * @return array{0: string, 1?: non-empty-array<string>}
+     * @return array{0: string, 1?: non-empty-array<string|list<array{string, string}>>}
      */
     private static function column(mixed $column, string $what): array
     {
         if (is_string($column)) {
             return [$column];
         }
-        $column = self::options($column, ['type', 'unit', 'source'], $what);
+        $column = self::options($column, ['type', 'unit', 'source', 'paths'], $what);
         $type = $column['type'] ?? null;
         if (!is_string($type)) {
             throw new ConfigException("{$what} needs a 'type', which must be a string.");
@@ -55,12 +55,32 @@ final class Wire
         unset($column['type']);
         $options = [];
         foreach ($column as $option => $value) {
+            if ($option === 'paths') {
+                $options[$option] = self::paths($value, $what);
+                continue;
+            }
             if (!is_string($value)) {
                 throw new ConfigException("{$what}: '{$option}' must be a string.");
             }
             $options[$option] = $value;
         }
         return $options === [] ? [$type] : [$type, $options];
+    }
+
+    /** @return list<array{string, string}> */
+    private static function paths(mixed $paths, string $what): array
+    {
+        if (!is_array($paths)) {
+            throw new ConfigException("{$what}: 'paths' must be an array that names the type of each path.");
+        }
+        $pairs = [];
+        foreach ($paths as $path => $type) {
+            if (!is_string($type)) {
+                throw new ConfigException("{$what}: the type of the path '{$path}' must be a string.");
+            }
+            $pairs[] = [(string) $path, $type];
+        }
+        return $pairs;
     }
 
     /** @param array<mixed> $tables */
