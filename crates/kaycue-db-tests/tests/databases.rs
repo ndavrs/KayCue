@@ -6,7 +6,8 @@
 use std::time::UNIX_EPOCH;
 
 use kaycue::{
-    AccessPolicy, CompiledQuery, Dialect, RowFilter, ScalarType, Schema, Storage, Table, TimeUnit, Translator, Value,
+    AccessPolicy, Column, CompiledQuery, Dialect, RowFilter, ScalarType, Schema, Storage, Table, TimeUnit, Translator,
+    Value,
 };
 use mysql::prelude::Queryable;
 
@@ -230,10 +231,10 @@ fn calls_table(name: &str) -> Table {
     Table::new(name)
         .source([CALLS])
         .column("id", ScalarType::Long)
-        .stored_column("ts", ScalarType::DateTime, Storage::Integer(TimeUnit::Milliseconds))
-        .stored_column("started", ScalarType::DateTime, Storage::Integer(TimeUnit::Seconds))
-        .stored_column("d", ScalarType::Timespan, Storage::Integer(TimeUnit::Milliseconds))
-        .stored_column("us", ScalarType::Timespan, Storage::Integer(TimeUnit::Microseconds))
+        .add(Column::new("ts", ScalarType::DateTime).stored_as(Storage::Integer(TimeUnit::Milliseconds)))
+        .add(Column::new("started", ScalarType::DateTime).stored_as(Storage::Integer(TimeUnit::Seconds)))
+        .add(Column::new("d", ScalarType::Timespan).stored_as(Storage::Integer(TimeUnit::Milliseconds)))
+        .add(Column::new("us", ScalarType::Timespan).stored_as(Storage::Integer(TimeUnit::Microseconds)))
 }
 
 /// Runs each query on every database. The rows are in order, and separated by `;`.
@@ -542,6 +543,38 @@ fn unused_stored_columns_are_not_converted() {
 }
 
 #[test]
+fn renamed_columns() {
+    let table = Table::new("R")
+        .source([CALLS])
+        // These two swap names. `secret` is hidden, and `started` has the name of the column that it hides.
+        .add(Column::new("us", ScalarType::Long).source("id"))
+        .add(Column::new("id", ScalarType::Timespan).source("us").stored_as(Storage::Integer(TimeUnit::Microseconds)))
+        .add(
+            Column::new("duration", ScalarType::Timespan)
+                .source("d")
+                .stored_as(Storage::Integer(TimeUnit::Milliseconds)),
+        )
+        .add(Column::new("secret", ScalarType::Long).source("started"))
+        .add(
+            Column::new("started", ScalarType::DateTime)
+                .source("ts")
+                .stored_as(Storage::Integer(TimeUnit::Milliseconds)),
+        );
+    let policy = AccessPolicy::new().allow_rows("R", RowFilter::is_in("us", [1, 2, 3])).hide_column("R", "secret");
+    expect_on(
+        &Schema::new([table]).unwrap(),
+        &policy,
+        &[
+            ("R | where us == 1", "1 1500 1500000 1704067200000000us"),
+            ("R | sort by us asc | project us, id", "1 1500; 2 1; 3 -1"),
+            ("R | where started > datetime(2024-01-01) | project us", "2"),
+            ("R | where duration >= 1ms | sort by duration | project us", "1; 2"),
+            ("R | summarize sum(duration), max(us)", "1500000 3"),
+        ],
+    );
+}
+
+#[test]
 fn timespan_aggregates() {
     expect_calls(&[
         ("C | summarize sum(d), avg(d), sum(us), avg(us)", "1500000 375000 1502 375"),
@@ -591,7 +624,9 @@ fn stored_datetimes_out_of_range_fail() {
         (TimeUnit::Microseconds, -62_135_596_800_000_000, 253_402_300_799_999_999),
     ];
     for (unit, low, high) in units {
-        let table = Table::new("C").source([CALLS]).stored_column("ts", ScalarType::DateTime, Storage::Integer(unit));
+        let table = Table::new("C")
+            .source([CALLS])
+            .add(Column::new("ts", ScalarType::DateTime).stored_as(Storage::Integer(unit)));
         let schema = Schema::new([table]).unwrap();
         let translator = Translator::new(&schema, &policy).unwrap();
         for (value, valid) in
@@ -616,7 +651,7 @@ fn stored_datetimes_out_of_range_fail() {
 #[test]
 fn sqlite_rejects_stored_values_that_are_not_integers() {
     for (ty, expected) in [(ScalarType::DateTime, "1970-01-01T00:00:00.005000Z"), (ScalarType::Timespan, "5000")] {
-        let table = Table::new("D").stored_column("x", ty, Storage::Integer(TimeUnit::Milliseconds));
+        let table = Table::new("D").add(Column::new("x", ty).stored_as(Storage::Integer(TimeUnit::Milliseconds)));
         let schema = Schema::new([table]).unwrap();
         let policy = AccessPolicy::new().allow_all_rows("D");
         let compiled = Translator::new(&schema, &policy).unwrap().compile("D", Dialect::Sqlite).unwrap();
@@ -727,11 +762,21 @@ fn golden_queries_run() {
         .column("ts", ScalarType::DateTime)
         .column("v", ScalarType::Real)
         .column("ok", ScalarType::Bool);
-    let schema = Schema::new([events, calls_table("Calls")]).unwrap();
+    let renamed = Table::new("Renamed")
+        .source([CALLS])
+        .column("id", ScalarType::Long)
+        .add(Column::new("count", ScalarType::Long).source("started"))
+        .add(
+            Column::new("duration", ScalarType::Timespan)
+                .source("d")
+                .stored_as(Storage::Integer(TimeUnit::Milliseconds)),
+        );
+    let schema = Schema::new([events, calls_table("Calls"), renamed]).unwrap();
     let policy = AccessPolicy::new()
         .allow_rows("Events", RowFilter::equals("tenant", 1))
         .hide_column("Events", "tenant")
-        .allow_all_rows("Calls");
+        .allow_all_rows("Calls")
+        .allow_all_rows("Renamed");
     let translator = Translator::new(&schema, &policy).unwrap().max_rows(1000);
     let mut db = connect();
     for query in include_str!("../../kaycue-core/tests/queries.kql").lines() {

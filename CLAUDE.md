@@ -74,7 +74,7 @@ KayCue is licensed under Apache 2.0. `cargo xtask dist` collects the licenses of
 9. An unsupported KQL feature returns a clear error, never a wrong result. If any supported database cannot run a feature correctly, either natively or through emulation, KayCue rejects that feature on every database. For example, a feature that works on Postgres but not on MySQL is rejected on both.
 10. KayCue generates the database query, and the application runs it. KayCue never connects to the database. The application supplies the schema and enforces query timeouts.
 11. It reports errors with their position in the query, and provides hover information.
-12. Values are always passed as bound parameters. Table and column names must match the schema and are always quoted.
+12. Values are always passed as bound parameters. Table and column names must match the schema and are always quoted. The schema can give a table or column a KQL name that differs from its database name. Messages about queries use only the KQL name.
 13. The application can add mandatory filters that users cannot remove, such as `tenant_id = 42`. They apply every time a table is read, including inside joins and unions. A table without an access rule is rejected, and the application can hide columns.
 14. The first version supports `where`, `project`, `extend`, `summarize`, `sort`, `top`, `take`, `count`, and `distinct`. `join` and `union` come later.
 15. A new database must support everything KayCue already accepts before it is added, so that existing queries never break.

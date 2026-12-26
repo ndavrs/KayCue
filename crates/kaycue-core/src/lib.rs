@@ -85,7 +85,7 @@ mod types;
 
 pub use assist::{CompletionItem, CompletionKind, Completions, Hover};
 pub use diagnostic::{Diagnostic, DiagnosticCode, Span};
-pub use schema::{AccessPolicy, ConfigError, RowFilter, Schema, Table};
+pub use schema::{AccessPolicy, Column, ConfigError, RowFilter, Schema, Table};
 pub use sql::Dialect;
 pub use types::{ScalarType, Storage, TimeUnit, Value};
 

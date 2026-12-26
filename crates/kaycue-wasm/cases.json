@@ -200,7 +200,56 @@
             "bigInt": "1500"
           }
         ],
-        "sql": "WITH kaycue_q0 AS (SELECT t.\"id\" AS c0, t.\"ts\" AS c1, t.\"d\" AS c2 FROM \"app\".\"calls\" AS t), kaycue_q1 AS (SELECT q0.*, ((CASE WHEN c1 IS NULL THEN NULL WHEN typeof(c1) = 'integer' AND c1 BETWEEN -62135596800000 AND 253402300799999 THEN c1 ELSE abs(-9223372036854775807 - 1) END) * 1000) AS c3, ((CASE WHEN c2 IS NULL THEN NULL WHEN typeof(c2) = 'integer' THEN c2 ELSE abs(-9223372036854775807 - 1) END) * 1000) AS c4 FROM kaycue_q0 AS q0), kaycue_q2 AS (SELECT * FROM kaycue_q1 AS q1 WHERE ((c1 > CAST(? AS INTEGER)) AND (c2 >= CAST(? AS INTEGER)))) SELECT strftime('%Y-%m-%dT%H:%M:%S', (c3 - (((c3 % 1000000) + 1000000) % 1000000)) / 1000000, 'unixepoch') || printf('.%06dZ', (((c3 % 1000000) + 1000000) % 1000000)) AS \"ts\", (CASE typeof(c4) WHEN 'real' THEN abs(-9223372036854775807 - 1) ELSE c4 END) AS \"d\" FROM kaycue_q2 AS q2"
+        "sql": "WITH kaycue_q0 AS (SELECT t.\"id\" AS c0, t.\"ts\" AS c1, t.\"d\" AS c2, t.\"severity\" COLLATE BINARY AS c3, t.\"duration_ms\" AS c4 FROM \"app\".\"calls\" AS t), kaycue_q1 AS (SELECT q0.*, ((CASE WHEN c1 IS NULL THEN NULL WHEN typeof(c1) = 'integer' AND c1 BETWEEN -62135596800000 AND 253402300799999 THEN c1 ELSE abs(-9223372036854775807 - 1) END) * 1000) AS c5, ((CASE WHEN c2 IS NULL THEN NULL WHEN typeof(c2) = 'integer' THEN c2 ELSE abs(-9223372036854775807 - 1) END) * 1000) AS c6 FROM kaycue_q0 AS q0), kaycue_q2 AS (SELECT * FROM kaycue_q1 AS q1 WHERE ((c1 > CAST(? AS INTEGER)) AND (c2 >= CAST(? AS INTEGER)))) SELECT strftime('%Y-%m-%dT%H:%M:%S', (c5 - (((c5 % 1000000) + 1000000) % 1000000)) / 1000000, 'unixepoch') || printf('.%06dZ', (((c5 % 1000000) + 1000000) % 1000000)) AS \"ts\", (CASE typeof(c6) WHEN 'real' THEN abs(-9223372036854775807 - 1) ELSE c6 END) AS \"d\" FROM kaycue_q2 AS q2"
+      }
+    },
+    {
+      "name": "compile renamed columns for Postgres",
+      "request": {
+        "access": [
+          {
+            "hide": [
+              "ts",
+              "d"
+            ],
+            "rows": {
+              "where": [
+                {
+                  "column": "level",
+                  "test": {
+                    "equals": {
+                      "string": "error"
+                    }
+                  }
+                }
+              ]
+            },
+            "table": "Calls"
+          }
+        ],
+        "dialect": "postgres",
+        "maxRows": null,
+        "method": "compile",
+        "query": "Calls | where duration > 30s | project level, duration"
+      },
+      "response": {
+        "columns": [
+          {
+            "name": "level",
+            "type": "string"
+          },
+          {
+            "name": "duration",
+            "type": "timespan"
+          }
+        ],
+        "params": [
+          "error",
+          {
+            "bigInt": "30000"
+          }
+        ],
+        "sql": "SELECT c3 AS \"level\", c5 AS \"duration\" FROM (SELECT * FROM (SELECT q1.*, (CAST(c4 AS bigint) * 1000) AS c5 FROM (SELECT * FROM (SELECT t.\"id\" AS c0, t.\"ts\" AS c1, t.\"d\" AS c2, CAST(t.\"severity\" AS text) AS c3, t.\"duration_ms\" AS c4 FROM \"app\".\"calls\" AS t) AS q0 WHERE (c3 = CAST($1 AS text))) AS q1) AS q2 WHERE (c4 > CAST($2 AS bigint))) AS q3"
       }
     },
     {
@@ -1274,7 +1323,7 @@
         ]
       },
       "response": {
-        "configError": "Table 'T': Column 'ts': The option 'zone' is unknown. The only option is 'unit'."
+        "configError": "Table 'T': Column 'ts': The option 'zone' is unknown. Use 'unit' or 'source'."
       }
     },
     {
@@ -1324,6 +1373,92 @@
       },
       "response": {
         "configError": "Table 'T': Column 's': Only datetime and timespan columns can be stored as a number of units."
+      }
+    },
+    {
+      "name": "rejects a filter on the database name of a column",
+      "request": {
+        "access": [
+          {
+            "hide": [
+              "ts",
+              "d"
+            ],
+            "rows": {
+              "where": [
+                {
+                  "column": "severity",
+                  "test": {
+                    "equals": {
+                      "string": "error"
+                    }
+                  }
+                }
+              ]
+            },
+            "table": "Calls"
+          }
+        ],
+        "method": "checkAccess"
+      },
+      "response": {
+        "configError": "A row filter uses an unknown column 'severity' in 'Calls'."
+      }
+    },
+    {
+      "name": "rejects two columns with the same source",
+      "request": {
+        "method": "setSchema",
+        "tables": [
+          {
+            "columns": [
+              [
+                "a",
+                "long"
+              ],
+              [
+                "b",
+                "long",
+                {
+                  "source": "a"
+                }
+              ]
+            ],
+            "name": "T",
+            "source": [
+              "T"
+            ]
+          }
+        ]
+      },
+      "response": {
+        "configError": "Table 'T': Column 'b': Another column already has the source 'a'."
+      }
+    },
+    {
+      "name": "rejects an empty column source",
+      "request": {
+        "method": "setSchema",
+        "tables": [
+          {
+            "columns": [
+              [
+                "a",
+                "long",
+                {
+                  "source": ""
+                }
+              ]
+            ],
+            "name": "T",
+            "source": [
+              "T"
+            ]
+          }
+        ]
+      },
+      "response": {
+        "configError": "Table 'T': Column 'a': The source name is not valid."
       }
     }
   ],
@@ -1378,6 +1513,21 @@
           "d",
           "timespan",
           {
+            "unit": "milliseconds"
+          }
+        ],
+        [
+          "level",
+          "string",
+          {
+            "source": "severity"
+          }
+        ],
+        [
+          "duration",
+          "timespan",
+          {
+            "source": "duration_ms",
             "unit": "milliseconds"
           }
         ]

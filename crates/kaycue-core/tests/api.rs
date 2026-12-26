@@ -98,7 +98,7 @@ fn hidden_data_looks_missing() {
     );
     assert!(!message("Secret").contains("Secrets"), "suggests a forbidden table");
     assert!(!message("Events | where tenan == 1").contains("tenant"), "suggests a hidden column");
-    assert_eq!(complete("^"), ["Calls", "Events"]);
+    assert_eq!(complete("^"), ["Calls", "Events", "Renamed"]);
     assert!(!complete("Events | where ^").contains(&"tenant".to_owned()));
     assert_eq!(hover("Sec^rets"), None);
     assert_eq!(hover("Events | where ten^ant == 1"), None);
@@ -153,20 +153,49 @@ fn stored_columns_are_checked() {
         let message = table(t).unwrap_err();
         assert!(message.contains("Column 'd'") && message.contains(text), "{message}");
     };
-    fails(Table::new("T").stored_column("d", Long, Storage::Integer(TimeUnit::Milliseconds)), "datetime");
+    fails(Table::new("T").add(Column::new("d", Long).stored_as(Storage::Integer(TimeUnit::Milliseconds))), "datetime");
     fails(Table::new("T").column("d", Timespan), "milliseconds");
-    fails(Table::new("T").stored_column("d", String, Storage::Integer(TimeUnit::Seconds)), "datetime");
-    assert!(table(Table::new("T").stored_column("ts", DateTime, Storage::Integer(TimeUnit::Milliseconds))).is_ok());
-    assert!(table(Table::new("T").stored_column("d", Timespan, Storage::Integer(TimeUnit::Seconds))).is_ok());
-    assert!(table(Table::new("T").stored_column("ts", DateTime, Storage::Native)).is_ok());
+    fails(Table::new("T").add(Column::new("d", String).stored_as(Storage::Integer(TimeUnit::Seconds))), "datetime");
+    assert!(table(
+        Table::new("T").add(Column::new("ts", DateTime).stored_as(Storage::Integer(TimeUnit::Milliseconds)))
+    )
+    .is_ok());
+    assert!(
+        table(Table::new("T").add(Column::new("d", Timespan).stored_as(Storage::Integer(TimeUnit::Seconds)))).is_ok()
+    );
+    assert!(table(Table::new("T").add(Column::new("ts", DateTime).stored_as(Storage::Native))).is_ok());
+}
+
+#[test]
+fn column_sources_are_checked() {
+    let long = |name: &str, source: &str| Column::new(name, ScalarType::Long).source(source);
+    let schema = |a: Column, b: Column| Schema::new([Table::new("T").add(a).add(b)]).map_err(|e| e.to_string());
+    assert!(schema(long("a", "b"), long("b", "a")).is_ok());
+    assert!(schema(long("a", ""), long("b", "b")).is_err());
+    assert!(schema(long("a", "x\0"), long("b", "b")).is_err());
+    // Hiding `a` would otherwise leave its data visible in `b`.
+    assert!(schema(long("a", "x"), long("b", "x")).unwrap_err().contains("source 'x'"));
+    assert!(schema(long("a", "b"), Column::new("b", ScalarType::Long)).is_err());
+}
+
+#[test]
+fn only_the_sql_contains_column_sources() {
+    assert_eq!(complete("Renamed | project ^").iter().filter(|c| c.contains("duration")).count(), 1);
+    let error = with(|t| t.check("Renamed | where duration_ms > 1s")).remove(0);
+    assert_eq!(error.code, DiagnosticCode::UnknownColumn);
+    assert_eq!(error.message, "There is no column named 'duration_ms' here. Did you mean 'duration'?");
+    let schema = Schema::new([Table::new("T").add(Column::new("a", ScalarType::Long).source("b"))]).unwrap();
+    let filter = AccessPolicy::new().allow_rows("T", RowFilter::equals("b", 1));
+    assert!(Translator::new(&schema, &filter).is_err());
+    assert!(Translator::new(&schema, &AccessPolicy::new().allow_all_rows("T").hide_column("T", "b")).is_err());
 }
 
 #[test]
 fn row_filters_cannot_use_stored_columns() {
     let schema = Schema::new([Table::new("T")
         .column("id", ScalarType::Long)
-        .stored_column("ts", ScalarType::DateTime, Storage::Integer(TimeUnit::Milliseconds))
-        .stored_column("d", ScalarType::Timespan, Storage::Integer(TimeUnit::Milliseconds))])
+        .add(Column::new("ts", ScalarType::DateTime).stored_as(Storage::Integer(TimeUnit::Milliseconds)))
+        .add(Column::new("d", ScalarType::Timespan).stored_as(Storage::Integer(TimeUnit::Milliseconds)))])
     .unwrap();
     for column in ["ts", "d"] {
         let policy = AccessPolicy::new().allow_rows("T", RowFilter::equals(column, 5));

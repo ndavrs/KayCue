@@ -1,4 +1,4 @@
-use kaycue::{AccessPolicy, RowFilter, ScalarType, Schema, Storage, Table, TimeUnit};
+use kaycue::{AccessPolicy, Column, RowFilter, ScalarType, Schema, Storage, Table, TimeUnit};
 
 pub fn schema() -> Schema {
     Schema::new([
@@ -13,10 +13,18 @@ pub fn schema() -> Schema {
         Table::new("Calls")
             .source(["app", "calls"])
             .column("id", ScalarType::Long)
-            .stored_column("ts", ScalarType::DateTime, Storage::Integer(TimeUnit::Milliseconds))
-            .stored_column("started", ScalarType::DateTime, Storage::Integer(TimeUnit::Seconds))
-            .stored_column("d", ScalarType::Timespan, Storage::Integer(TimeUnit::Milliseconds))
-            .stored_column("us", ScalarType::Timespan, Storage::Integer(TimeUnit::Microseconds)),
+            .add(Column::new("ts", ScalarType::DateTime).stored_as(Storage::Integer(TimeUnit::Milliseconds)))
+            .add(Column::new("started", ScalarType::DateTime).stored_as(Storage::Integer(TimeUnit::Seconds)))
+            .add(Column::new("d", ScalarType::Timespan).stored_as(Storage::Integer(TimeUnit::Milliseconds)))
+            .add(Column::new("us", ScalarType::Timespan).stored_as(Storage::Integer(TimeUnit::Microseconds))),
+        Table::new("Renamed")
+            .column("id", ScalarType::Long)
+            .add(Column::new("count", ScalarType::Long).source("n \"1\""))
+            .add(
+                Column::new("duration", ScalarType::Timespan)
+                    .stored_as(Storage::Integer(TimeUnit::Milliseconds))
+                    .source("duration_ms"),
+            ),
         Table::new("Secrets").column("key", ScalarType::String),
     ])
     .unwrap()
@@ -27,4 +35,5 @@ pub fn policy() -> AccessPolicy {
         .allow_rows("Events", RowFilter::equals("tenant", 42))
         .hide_column("Events", "tenant")
         .allow_all_rows("Calls")
+        .allow_rows("Renamed", RowFilter::equals("count", 1))
 }

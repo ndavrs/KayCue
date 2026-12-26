@@ -13,6 +13,7 @@ const { KustoCode, GlobalState, Symbols } = Kusto.Language;
 const tables = {
   Events: { id: "Long", name: "String", ts: "DateTime", v: "Real", ok: "Bool" },
   Calls: { id: "Long", ts: "DateTime", started: "DateTime", d: "TimeSpan", us: "TimeSpan" },
+  Renamed: { id: "Long", count: "Long", duration: "TimeSpan" },
 };
 const symbols = Object.entries(tables).map(([table, columns]) => {
   const list = Object.entries(columns).map(([n, t]) => new Symbols.ColumnSymbol(n, Symbols.ScalarTypes[t]));
