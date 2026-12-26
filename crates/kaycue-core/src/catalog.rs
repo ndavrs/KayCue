@@ -216,6 +216,25 @@ pub(crate) fn needs_quotes_after_dot(name: &str) -> bool {
     ) || is_comparison_word(name)
 }
 
+/// Writes a key the way it must appear after the dot in `value.key`. The form `value.['key']` is
+/// also valid.
+pub(crate) fn quote_key(key: &str) -> String {
+    if is_plain(key) && !needs_quotes_after_dot(key) {
+        key.to_owned()
+    } else {
+        in_brackets(key)
+    }
+}
+
+fn is_plain(name: &str) -> bool {
+    name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        && name.bytes().next().is_some_and(|b| !b.is_ascii_digit())
+}
+
+fn in_brackets(name: &str) -> String {
+    format!("['{}']", name.replace('\\', "\\\\").replace('\'', "\\'"))
+}
+
 fn is_reserved(name: &str) -> bool {
     matches!(
         name,
@@ -238,13 +257,10 @@ fn is_reserved(name: &str) -> bool {
 
 /// Writes a name the way it must appear in a query.
 pub(crate) fn quote_name(name: &str) -> String {
-    let plain = name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
-        && name.bytes().next().is_some_and(|b| !b.is_ascii_digit())
-        && !is_reserved(name);
-    if plain {
+    if is_plain(name) && !is_reserved(name) {
         name.to_owned()
     } else {
-        format!("['{}']", name.replace('\\', "\\\\").replace('\'', "\\'"))
+        in_brackets(name)
     }
 }
 

@@ -333,6 +333,120 @@ fn dynamic_columns_follow_the_access_policy() {
     assert!(Schema::new([Table::new("T").add(unit)]).is_err());
 }
 
+/// Runs an editor test with declared paths. `^` marks the cursor.
+fn with_paths<T>(marked: &str, f: impl Fn(Translator, &str, usize) -> T) -> T {
+    let input = Column::new("input", ScalarType::Dynamic)
+        .known_path("command", ScalarType::String)
+        .known_path("exit.code", ScalarType::Long)
+        .known_path("exit['file-path']", ScalarType::String)
+        .known_path(".exit['where']", ScalarType::Bool)
+        .known_path("exit['it\\'s é']", ScalarType::Real)
+        .known_path("items[0].id", ScalarType::Long)
+        .known_path("items[0].tags[0].name", ScalarType::String)
+        .known_path("items", ScalarType::Dynamic)
+        .known_path("when", ScalarType::DateTime);
+    let secret = Column::new("hidden", ScalarType::Dynamic).known_path("password", ScalarType::String);
+    let schema = Schema::new([Table::new("T").column("id", ScalarType::Long).add(input).add(secret)]).unwrap();
+    let policy = AccessPolicy::new().allow_all_rows("T").hide_column("T", "hidden");
+    let offset = marked.find('^').unwrap();
+    f(Translator::new(&schema, &policy).unwrap(), &marked.replace('^', ""), offset)
+}
+
+#[test]
+fn editors_suggest_known_paths() {
+    let keys = |marked: &str| {
+        with_paths(marked, |t, query, offset| {
+            let items = t.complete(query, offset).items;
+            items.iter().map(|i| format!("{} {}", i.insert_text, i.detail)).collect::<Vec<_>>().join(", ")
+        })
+    };
+    let first = "command string, exit dynamic, items dynamic, when datetime";
+    let exit = "code long, ['file-path'] string, ['where'] bool, ['it\\'s é'] real";
+    for (query, expected) in [
+        ("T | where input.^", first),
+        ("T | where id == 1 and tolong(input.^) > 5", first),
+        ("T | project input.^, id", first),
+        ("T | sort by tostring(input.^", first),
+        ("T | where input.e^", "exit dynamic"),
+        ("T | where input.E^", "exit dynamic"),
+        ("T | where input.exit.^", exit),
+        ("T | where input['exit'].^", exit),
+        ("T | where input [ 'exit' ] . ^", exit),
+        ("T | where input.exit.f^", "['file-path'] string"),
+        ("T | where input.items[5].^", "id long, tags dynamic"),
+        ("T | where input.items[-1].tags[(-2)].^", "name string"),
+        ("T | where input.command.^", ""),
+        ("T | where input.nope.^", ""),
+        ("T | where input.items.^", ""),
+        ("T | where id.^", ""),
+        ("T | where nope.^", ""),
+        // The paths follow a value into other columns.
+        ("T | extend e = input.exit | where e.^", exit),
+        ("T | project i = input, id | extend x = i.items[0] | project x.^", "id long, tags dynamic"),
+        ("T | extend input = input.exit | where input.^", exit),
+        ("T | extend input = tostring(input) | where input.^", ""),
+        // A mistake elsewhere does not matter.
+        ("T | where nope > 1 and input.exit.^ | take", exit),
+        // Hidden columns stay hidden.
+        ("T | where hidden.^", ""),
+    ] {
+        assert_eq!(keys(query), expected, "{query}");
+    }
+    // What the editor inserts must be valid.
+    for path in ["exit.['file-path']", "exit.['where']", "exit.['it\\'s é']", "exit.code"] {
+        with_paths("^", |t, _, _| assert_eq!(t.check(&format!("T | project input.{path}")), []));
+    }
+}
+
+#[test]
+fn hover_shows_the_type_of_known_paths() {
+    let title = |marked: &str| with_paths(marked, |t, query, offset| t.hover(query, offset).map(|h| h.title));
+    for (query, expected) in [
+        ("T | where input.comm^and == 'x'", Some("command: string")),
+        ("T | where input.ex^it.code == 'x'", Some("exit: dynamic")),
+        ("T | where input.exit.co^de == 'x'", Some("code: long")),
+        ("T | where input['exit']['file-^path'] == 'x'", Some("file-path: string")),
+        ("T | project input.items[7].tags[1].na^me", Some("name: string")),
+        ("T | extend e = input.exit | project e.co^de", Some("code: long")),
+        ("T | project input.no^pe", None),
+        ("T | project input.command.co^de", None),
+        ("T | project hidden.pass^word", None),
+        ("T | project inp^ut.command", Some("input: dynamic")),
+    ] {
+        assert_eq!(title(query).as_deref(), expected, "{query}");
+    }
+}
+
+#[test]
+fn known_paths_are_only_hints() {
+    let compile = |column: Column| {
+        let schema = Schema::new([Table::new("T").add(column)]).map_err(|e| e.to_string())?;
+        let policy = AccessPolicy::new().allow_all_rows("T");
+        let query = "T | where input.a == 'x' | project input.b.c, tolong(input.a)";
+        Ok::<_, String>(Translator::new(&schema, &policy).unwrap().compile(query, Dialect::Postgres).unwrap())
+    };
+    let plain = Column::new("input", ScalarType::Dynamic);
+    assert_eq!(compile(plain.clone().known_path("a", ScalarType::Long)), compile(plain.clone()));
+    for (path, text) in [
+        ("", "Expected"),
+        ("a b", "Expected"),
+        ("a.", "after '.'"),
+        ("a[x]", "literal"),
+        ("a | take 1", "Expected"),
+        ("a == 1", "Expected"),
+        ("where", "keyword"),
+        ("['a", "not valid"),
+        (&"a.".repeat(20), "16 parts"),
+    ] {
+        let error = compile(plain.clone().known_path(path, ScalarType::Long)).unwrap_err();
+        assert!(error.contains("Column 'input'") && error.contains(text), "{path}: {error}");
+    }
+    let twice = plain.known_path("a[0]", ScalarType::Long).known_path("a[1]", ScalarType::Long);
+    assert!(compile(twice).unwrap_err().contains("declared twice"));
+    let text = Column::new("input", ScalarType::String).known_path("a", ScalarType::Long);
+    assert!(compile(text).unwrap_err().contains("Only a dynamic column"));
+}
+
 #[test]
 fn editors_do_not_confuse_keys_with_columns() {
     for query in

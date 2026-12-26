@@ -129,7 +129,10 @@ public class CasesTests
             column[0].GetString()!,
             ToEnum<ColumnType>(column[1].GetString()!),
             Option("unit") is { } unit ? ToEnum<TimeUnit>(unit) : null,
-            Option("source"));
+            Option("source"),
+            column.GetArrayLength() == 3 && column[2].TryGetProperty("paths", out var paths)
+                ? paths.EnumerateArray().Select(p => KeyValuePair.Create(p[0].GetString()!, ToEnum<ColumnType>(p[1].GetString()!)))
+                : null);
     }
 
     /// <summary>A name that the enum does not have becomes an undefined member, which is this mistake in C#.</summary>

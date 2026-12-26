@@ -82,20 +82,26 @@ function wireAccess(tables) {
   });
 }
 
-/** A column is the name of its type, or an object that can also have a unit and a source. */
+/** A column is the name of its type, or an object that can also have a unit, a source, and known paths. */
 function wireColumn(name, column, table) {
   if (typeof column === "string") {
     return [name, column];
   }
   const what = `The column '${name}' of the table '${table}'`;
-  checkOptions(column, ["type", "unit", "source"], what);
+  checkOptions(column, ["type", "unit", "source", "paths"], what);
   const { type, ...options } = column;
   if (typeof type !== "string") {
     throw new KayCueConfigError(`${what} needs a 'type'.`);
   }
+  if ("paths" in options) {
+    if (!isPlainObject(options.paths) || Object.values(options.paths).some((t) => typeof t !== "string")) {
+      throw new KayCueConfigError(`${what}: 'paths' must be an object that names the type of each path.`);
+    }
+    options.paths = Object.entries(options.paths);
+  }
   for (const [option, value] of Object.entries(options)) {
     // JSON would silently drop an undefined value.
-    if (typeof value !== "string") {
+    if (option !== "paths" && typeof value !== "string") {
       throw new KayCueConfigError(`${what}: '${option}' must be a string, but it is ${String(value)}.`);
     }
   }

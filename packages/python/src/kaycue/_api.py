@@ -24,6 +24,18 @@ class NativeColumn(_Source):
     type: ColumnType
 
 
+class _DynamicType(_Source):
+    type: Literal["dynamic"]
+
+
+class DynamicColumn(_DynamicType, total=False):
+    """A JSON column whose usual paths are known."""
+
+    paths: Mapping[str, Literal[ColumnType, "timespan"]]
+    """The paths and their types, such as `{"exit.code": "long", "items[0].id": "long"}`. An index
+    stands for every element. This only helps `complete` and `hover`, and changes no query."""
+
+
 class StoredColumn(_Source):
     """A datetime or timespan that the database stores as an integer number of units."""
 
@@ -33,7 +45,7 @@ class StoredColumn(_Source):
 
 
 class _TableColumns(TypedDict):
-    columns: Mapping[str, ColumnType | NativeColumn | StoredColumn]
+    columns: Mapping[str, ColumnType | NativeColumn | DynamicColumn | StoredColumn]
     """The columns and their types. Without a `source`, the name must match the database exactly. A
     timespan always needs a unit, such as `{"type": "timespan", "unit": "milliseconds"}`."""
 

@@ -21,7 +21,10 @@ def to_schema(tables: Any) -> KayCue:
 
 
 def to_columns(columns: Any) -> Any:
-    return {name: {"type": kind, **options[0]} if options else kind for name, kind, *options in columns}
+    def to_options(options: Any) -> Any:
+        return {key: dict(value) if key == "paths" else value for key, value in options.items()}
+
+    return {name: {"type": kind, **to_options(options[0])} if options else kind for name, kind, *options in columns}
 
 
 def to_value(value: Any) -> Any:

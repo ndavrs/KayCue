@@ -140,12 +140,20 @@ class CasesTest {
                     JsonObject options = column.get(2).getAsJsonObject();
                     TimeUnit unit = options.has("unit") ? TimeUnit.fromName(options.get("unit").getAsString()) : null;
                     String source = options.has("source") ? options.get("source").getAsString() : null;
-                    if (source == null) {
+                    if (source == null && unit == null) {
+                        table.column(name, type);
+                    } else if (source == null) {
                         table.column(name, type, unit);
                     } else if (unit == null) {
                         table.column(name, type, source);
                     } else {
                         table.column(name, type, unit, source);
+                    }
+                    if (options.has("paths")) {
+                        for (JsonElement path : options.getAsJsonArray("paths")) {
+                            JsonArray pair = path.getAsJsonArray();
+                            table.path(name, pair.get(0).getAsString(), ColumnType.fromName(pair.get(1).getAsString()));
+                        }
                     }
                 }
             }

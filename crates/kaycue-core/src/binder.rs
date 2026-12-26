@@ -1,12 +1,13 @@
 //! Resolves names, applies the access policy, checks types, and builds the plan.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use crate::ast::{self, BinaryOp, Literal, NamedExpr, OpKind, TextOp};
 use crate::catalog;
 use crate::diagnostic::{Diagnostic, DiagnosticCode, Span};
 use crate::plan::*;
-use crate::schema::{check_column_name, AccessPolicy, ConfigError, RowFilter, Schema, Table};
+use crate::schema::{check_column_name, AccessPolicy, ConfigError, KnownPath, RowFilter, Schema, Table};
 use crate::types::{ScalarType, Storage, TimeUnit, Value};
 
 /// MySQL allows about 60 nested subqueries, and each step needs one.
@@ -19,6 +20,8 @@ pub(crate) struct ScopeColumn {
     pub name: String,
     pub ty: ScalarType,
     pub id: ColumnId,
+    /// The declared paths inside a dynamic value, for the editor.
+    pub paths: Arc<[KnownPath]>,
 }
 
 /// The columns that are visible at one point in the pipeline.
@@ -183,7 +186,12 @@ pub(crate) fn bind(
                     id = binder.column_for(Expr::new(ExprKind::FromUnits { value, unit }, column.ty), &mut converted);
                     binder.stored.insert(id, (raw, unit));
                 }
-                binder.scope.columns.push(ScopeColumn { name: column.name.clone(), ty: column.ty, id });
+                binder.scope.columns.push(ScopeColumn {
+                    name: column.name.clone(),
+                    ty: column.ty,
+                    id,
+                    paths: column.paths.clone(),
+                });
             }
             if !converted.is_empty() {
                 binder.steps.push(Step::Compute(converted));
@@ -304,6 +312,16 @@ fn fold_case(text: Expr, others: &[&Expr]) -> Expr {
         return text;
     }
     Expr::new(ExprKind::FoldCase { text: boxed(text), letters: letters.into_iter().collect() }, ScalarType::String)
+}
+
+/// What is left of a declared path after `steps`, or `None` if it starts differently.
+pub(crate) fn continue_path<'a>(declared: &'a [PathStep], steps: &[PathStep]) -> Option<&'a [PathStep]> {
+    let (start, rest) = declared.split_at_checked(steps.len())?;
+    let same = start.iter().zip(steps).all(|(a, b)| match (a, b) {
+        (PathStep::Index(_), PathStep::Index(_)) => true,
+        _ => a == b,
+    });
+    same.then_some(rest)
 }
 
 /// Whether text could be the written form of a JSON value that is not a string, or of a datetime,
@@ -465,7 +483,8 @@ impl Binder {
             OpKind::Count => {
                 let id = self.new_column(1);
                 self.steps.push(Step::Aggregate { keys: Vec::new(), aggregates: vec![(id, Aggregate::Count)] });
-                self.scope.columns = vec![ScopeColumn { name: "Count".into(), ty: ScalarType::Long, id }];
+                self.scope.columns =
+                    vec![ScopeColumn { name: "Count".into(), ty: ScalarType::Long, id, paths: Arc::from([]) }];
             }
             OpKind::Distinct(names) => {
                 if let Some(names) = names {
@@ -656,8 +675,9 @@ impl Binder {
             let expr = self.checked(&item.expr)?;
             let name = self.output_name(item, &columns)?;
             let ty = expr.ty;
+            let paths = self.known_paths(&expr);
             let id = self.column_for(expr, &mut computed);
-            columns.push(ScopeColumn { name, ty, id });
+            columns.push(ScopeColumn { name, ty, id, paths });
         }
         if !computed.is_empty() {
             self.steps.push(Step::Compute(computed));
@@ -675,8 +695,9 @@ impl Binder {
             let expr = self.checked(&item.expr)?;
             let name = self.output_name(item, &columns)?;
             let ty = expr.ty;
+            let paths = self.known_paths(&expr);
             let id = self.column_for(expr, &mut computed);
-            columns.push(ScopeColumn { name, ty, id });
+            columns.push(ScopeColumn { name, ty, id, paths });
         }
         let aggregates = self.aggregates.take().unwrap_or_default();
         self.aggregate(keys, aggregates);
@@ -685,6 +706,23 @@ impl Binder {
         }
         self.scope.columns = columns;
         Ok(())
+    }
+
+    /// The declared paths that continue from this expression.
+    fn known_paths(&self, expr: &Expr) -> Arc<[KnownPath]> {
+        let of_column = |id| self.scope.columns.iter().find(|c| c.id == id).map(|c| c.paths.clone());
+        match &expr.kind {
+            ExprKind::Column(id) => of_column(*id).unwrap_or_default(),
+            ExprKind::Path { base, steps } => {
+                let paths = self.known_paths(base);
+                let inner = paths.iter().filter_map(|p| {
+                    let rest = continue_path(&p.steps, steps).filter(|rest| !rest.is_empty())?;
+                    Some(KnownPath { steps: rest.to_vec(), ty: p.ty })
+                });
+                inner.collect()
+            }
+            _ => Arc::from([]),
+        }
     }
 
     fn column(&mut self, name: &str, span: Span) -> Bind<ScopeColumn> {

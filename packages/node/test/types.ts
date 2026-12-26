@@ -30,3 +30,6 @@ new KayCue({ tables: { T: { columns: plain } } });
 new KayCue({
   tables: { T: { columns: { a: { type: "long", source: "b" }, c: { type: "timespan", unit: "seconds", source: "d" } } } },
 });
+new KayCue({ tables: { T: { columns: { a: { type: "dynamic", source: "b", paths: { "c.d": "long", e: "timespan" } } } } } });
+// @ts-expect-error A string has no paths.
+new KayCue({ tables: { T: { columns: { a: { type: "string", paths: { b: "long" } } } } } });

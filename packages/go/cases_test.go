@@ -40,6 +40,7 @@ func toSchema(tables []wireTable) map[string]kaycue.Table {
 	schema := map[string]kaycue.Table{}
 	for _, table := range tables {
 		columns := []kaycue.Column{}
+		var paths []kaycue.KnownPath
 		for _, c := range table.Columns {
 			column := kaycue.Column{Name: c[0].(string), Type: kaycue.ColumnType(c[1].(string))}
 			if len(c) == 3 {
@@ -47,10 +48,15 @@ func toSchema(tables []wireTable) map[string]kaycue.Table {
 				unit, _ := options["unit"].(string)
 				column.Unit = kaycue.TimeUnit(unit)
 				column.Source, _ = options["source"].(string)
+				pairs, _ := options["paths"].([]any)
+				for _, pair := range pairs {
+					p := pair.([]any)
+					paths = append(paths, kaycue.KnownPath{Column: column.Name, Path: p[0].(string), Type: kaycue.ColumnType(p[1].(string))})
+				}
 			}
 			columns = append(columns, column)
 		}
-		schema[table.Name] = kaycue.Table{Source: table.Source, Columns: columns}
+		schema[table.Name] = kaycue.Table{Source: table.Source, Columns: columns, Paths: paths}
 	}
 	return schema
 }

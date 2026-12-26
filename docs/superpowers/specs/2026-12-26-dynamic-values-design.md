@@ -1,6 +1,6 @@
 # JSON values (`dynamic`)
 
-Date: 2026-12-26 · Status: implemented except for known paths
+Date: 2026-12-26 · Status: implemented
 
 ## Goal
 
@@ -17,7 +17,7 @@ SQLite. Example: `Events | where tostring(input.command) == 'ls' and tolong(inpu
 3. **`tostring()` of an object or array fails.** Exact text is impossible, because `jsonb` and MySQL do not store the
    original form, and the documentation says that Kusto does not preserve the order of keys either.
 4. **Duplicate keys** in an object are documented as unsupported.
-5. **Known paths** come later.
+5. **Known paths** are hints for editors only.
 
 ## What the documentation says
 
@@ -175,11 +175,15 @@ removes them. The documentation lists all of this.
 
 ### Known paths (hints)
 
-Not in this version.
+A dynamic column can declare paths and their types. A path is written as in a query, without the column name, such as
+`exit.code` or `items[0].id`, and an index stands for every element. The core parses it, so wrappers pass the text on.
 
-A dynamic column can declare paths and their types. Autocomplete suggests them after `input.`, and hover shows the
-type. A declared path changes neither the type of an expression nor the validity of a query. The paths of a hidden
-column are never shown.
+- Autocomplete suggests the next key after a dot. It writes a key that needs quotes as `['key']`, which is valid after
+  the dot. Hover shows the type of a key.
+- The hints follow a value into other columns, for example after `extend e = input.exit`.
+- A declared path changes neither the type of an expression nor the validity of a query.
+- The paths of a hidden column are never shown, because the hints belong to the columns that a query can see.
+- An invalid or repeated path, and a path in a column that is not dynamic, are configuration errors.
 
 ## Non-goals
 

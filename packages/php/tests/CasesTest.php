@@ -118,8 +118,8 @@ final class CasesTest extends TestCase
      */
     private static function schema(array $tables): array
     {
-        /** @var list<array{name: string, source: list<string>, columns: list<array{0: string, 1: string, 2?: array<string, string>}>}> $tables */
-        $column = static fn(array $c): mixed => isset($c[2]) ? ['type' => $c[1], ...$c[2]] : $c[1];
+        /** @var list<array{name: string, source: list<string>, columns: list<array{0: string, 1: string, 2?: array<string, mixed>}>}> $tables */
+        $column = static fn(array $c): mixed => isset($c[2]) ? ['type' => $c[1], ...$c[2], ...(isset($c[2]['paths']) && is_array($c[2]['paths']) ? ['paths' => array_column($c[2]['paths'], 1, 0)] : [])] : $c[1];
         return array_column(array_map(static fn(array $t): array
             => ['name' => $t['name'], 'table' => ['source' => $t['source'], 'columns' => array_combine(array_column($t['columns'], 0), array_map($column, $t['columns']))]], $tables), 'table', 'name');
     }

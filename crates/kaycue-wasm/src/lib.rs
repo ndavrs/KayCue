@@ -129,7 +129,17 @@ impl ColumnConfig {
                     _ => return Err("The unit must be 'seconds', 'milliseconds', or 'microseconds'.".into()),
                 })),
                 "source" => column.source(value.as_str().ok_or("The source must be a string.")?),
-                _ => return Err(format!("The option '{option}' is unknown. Use 'unit' or 'source'.")),
+                "paths" => {
+                    let paths: Vec<(String, String)> = serde_json::from_value(value.clone())
+                        .map_err(|_| "The paths must be a list of [path, type] pairs.")?;
+                    for (path, ty) in paths {
+                        let ty = parse_type(&ty)
+                            .ok_or_else(|| format!("The path '{path}' has the unknown type '{ty}'. {TYPES}"))?;
+                        column = column.known_path(path, ty);
+                    }
+                    column
+                }
+                _ => return Err(format!("The option '{option}' is unknown. Use 'unit', 'source', or 'paths'.")),
             };
         }
         Ok(column)
@@ -183,6 +193,8 @@ enum WireValue {
     String(String),
 }
 
+const TYPES: &str = "Use bool, long, real, string, datetime, timespan, or dynamic.";
+
 fn parse_type(name: &str) -> Option<ScalarType> {
     Some(match name {
         "bool" => ScalarType::Bool,
@@ -212,10 +224,7 @@ fn build_schema(tables: &[TableConfig]) -> Result<Schema, String> {
         for column in &config.columns {
             let (name, ty) = (column.name(), column.type_name());
             let ty = parse_type(ty).ok_or_else(|| {
-                format!(
-                    "Table '{}': Column '{name}' has the unknown type '{ty}'. Use bool, long, real, string, datetime, timespan, or dynamic.",
-                    config.name
-                )
+                format!("Table '{}': Column '{name}' has the unknown type '{ty}'. {TYPES}", config.name)
             })?;
             let built = column.build(ty).map_err(|e| format!("Table '{}': Column '{name}': {e}", config.name))?;
             table = table.add(built);
@@ -489,6 +498,14 @@ mod tests {
             r#"["a","long",{"source":"b\u0000"}]"#,
             r#"["a","long",{"source":"b","unit":null}]"#,
             r#"["a","long",{"source":"b"}],["b","long"]"#,
+            r#"["a","long",{"paths":[["b","long"]]}]"#,
+            r#"["a","dynamic",{"paths":null}]"#,
+            r#"["a","dynamic",{"paths":{"b":"long"}}]"#,
+            r#"["a","dynamic",{"paths":[["b"]]}]"#,
+            r#"["a","dynamic",{"paths":[["b","int"]]}]"#,
+            r#"["a","dynamic",{"paths":[["","long"]]}]"#,
+            r#"["a","dynamic",{"paths":[["b c","long"]]}]"#,
+            r#"["a","dynamic",{"paths":[["b[0]","long"],["b[-1]","long"]]}]"#,
         ] {
             assert!(set(column).is_err(), "{column}");
         }

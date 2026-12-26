@@ -1,6 +1,7 @@
 package kaycue;
 
 import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 
 /**
@@ -60,6 +61,39 @@ public final class Table {
         JsonObject options = unitOptions(name, unit);
         options.add("source", Wire.string(source, "The source name of the column '" + name + "'"));
         return add(name, type, options);
+    }
+
+    /**
+     * Declares a path that the values of a {@code DYNAMIC} column usually have. This only helps
+     * {@link UserQueries#complete} and {@link UserQueries#hover}, and changes no query.
+     *
+     * @param column the KQL name of a column that this table already has
+     * @param path the path as in a query, but without the column, such as {@code exit.code} or {@code items[0].id}. An
+     *     index stands for every element.
+     * @param type the type of the value
+     */
+    public synchronized Table path(String column, String path, ColumnType type) {
+        if (type == null) {
+            throw new KayCueConfigException("The path '" + path + "' has no type.");
+        }
+        JsonArray pair = new JsonArray();
+        pair.add(Wire.string(path, "A path"));
+        pair.add(type.wireName);
+        for (JsonElement element : columns) {
+            JsonArray wire = element.getAsJsonArray();
+            if (wire.get(0).getAsString().equals(column)) {
+                if (wire.size() == 2) {
+                    wire.add(new JsonObject());
+                }
+                JsonObject options = wire.get(2).getAsJsonObject();
+                if (!options.has("paths")) {
+                    options.add("paths", new JsonArray());
+                }
+                options.getAsJsonArray("paths").add(pair);
+                return this;
+            }
+        }
+        throw new KayCueConfigException("Add the column '" + column + "' before its paths.");
     }
 
     private static JsonObject unitOptions(String name, TimeUnit unit) {

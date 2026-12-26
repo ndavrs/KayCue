@@ -24,6 +24,24 @@ pub(crate) fn parse(text: &str) -> (Query, Vec<Diagnostic>) {
     (query, parser.diagnostics)
 }
 
+/// Reads a path without the name before it, such as `a['b'][0].c`.
+pub(crate) fn parse_path(text: &str) -> Result<Vec<PathStep>, String> {
+    let dot = if text.starts_with(['[', '.']) { "" } else { "." };
+    let lexed = lex(&format!("x{dot}{text}"));
+    let mut parser = Parser { tokens: lexed.tokens, pos: 0, end: 0, depth: 0, diagnostics: lexed.diagnostics };
+    let expr = parser.primary();
+    if parser.peek().is_some() {
+        let _ = parser.expected::<()>("'.' or '['");
+    }
+    if let Some(error) = parser.diagnostics.first() {
+        return Err(error.message.clone());
+    }
+    match expr.map(|e| e.kind) {
+        Ok(ExprKind::Path { steps, .. }) => Ok(steps),
+        _ => Err("Expected a path, such as a.b or ['a b'][0].".into()),
+    }
+}
+
 struct Parser {
     tokens: Vec<Token>,
     pos: usize,

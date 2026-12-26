@@ -58,7 +58,7 @@
 //! Users read the parts of a `dynamic` column with paths such as `input.a['b c'][0]`, and convert them
 //! with `tostring()`, `tolong()`, `toreal()`, and `tobool()`. SQLite needs version 3.38 for this.
 //! Comparing a part with text or a Boolean, such as `input.a == 'x'`, and text operators such as
-//! `contains` need no conversion.
+//! `contains` need no conversion. [`Column::known_path`] declares paths that an editor can suggest.
 //!
 //! - A dynamic result is JSON text. Every database returns the same JSON value, but not the same text:
 //!   `jsonb` and MySQL sort the keys, remove duplicates, add spaces, and can write a number in another

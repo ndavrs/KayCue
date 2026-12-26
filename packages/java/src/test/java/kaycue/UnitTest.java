@@ -211,6 +211,11 @@ class UnitTest {
         rejected(() -> new Table().column("a", null, TimeUnit.SECONDS));
         rejected(() -> new Table().column("a", DATETIME, (TimeUnit) null));
         rejected(() -> new Table().column("a", DATETIME, (String) null));
+        rejected(() -> new Table().path("a", "b", LONG));
+        rejected(() -> new Table().column("a", ColumnType.DYNAMIC).path("a", null, LONG));
+        rejected(() -> new Table().column("a", ColumnType.DYNAMIC).path("a", "b", null));
+        rejected(() -> new KayCue(Map.of("T", new Table().column("a", ColumnType.DYNAMIC).path("a", "b c", LONG))));
+        rejected(() -> new KayCue(Map.of("T", new Table().column("a", LONG).path("a", "b", LONG))));
         rejected(() -> new Table().column("a", DATETIME, TimeUnit.SECONDS, null));
         rejected(() -> new Table().column("a", DATETIME, null, "b"));
         rejected(() -> new Table().column("a", LONG, "\udc00"));
@@ -234,6 +239,18 @@ class UnitTest {
         rejected(() -> ColumnType.fromName("integer"));
         rejected(() -> TimeUnit.fromName("minutes"));
         rejected(() -> TimeUnit.fromName(null));
+    }
+
+    @Test
+    void suggestsTheKnownPathsOfADynamicColumn() {
+        Table docs = new Table().column("input", ColumnType.DYNAMIC, "input_json").path("input", "command", STRING)
+                .path("input", "exit.code", LONG).path("input", "['file-path']", STRING);
+        KayCue other = new KayCue(Map.of("Docs", docs));
+        docs.path("input", "later", LONG);
+        UserQueries queries = other.forUser(Map.of("Docs", Access.allRows()));
+        assertEquals(List.of("command string", "exit dynamic", "['file-path'] string"), queries.complete("Docs | where input.", 19)
+                .items().stream().map(i -> i.insertText() + " " + i.detail()).toList());
+        assertEquals("code: long", queries.hover("Docs | where input.exit.code", 25).orElseThrow().title());
     }
 
     @Test
