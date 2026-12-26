@@ -309,7 +309,10 @@ func TestInvalidSchema(t *testing.T) {
 		"zero table":         {"T": {}},
 		"no type":            {"T": {Columns: []kaycue.Column{{Name: "a"}}}},
 		"unknown type":       {"T": {Columns: []kaycue.Column{{Name: "a", Type: "integer"}}}},
-		"timespan":           {"T": {Columns: []kaycue.Column{{Name: "a", Type: kaycue.Timespan}}}},
+		"no unit":            {"T": {Columns: []kaycue.Column{{Name: "a", Type: kaycue.Timespan}}}},
+		"unknown unit":       {"T": {Columns: []kaycue.Column{{Name: "a", Type: kaycue.DateTime, Unit: "s"}}}},
+		"invalid unit":       {"T": {Columns: []kaycue.Column{{Name: "a", Type: kaycue.DateTime, Unit: "\xff"}}}},
+		"unit of a long":     {"T": {Columns: []kaycue.Column{{Name: "a", Type: kaycue.Long, Unit: kaycue.Seconds}}}},
 		"duplicate column":   {"T": {Columns: append(long, long...)}},
 		"empty source":       {"T": {Source: []string{}, Columns: long}},
 		"empty source part":  {"T": {Source: []string{""}, Columns: long}},
@@ -322,6 +325,20 @@ func TestInvalidSchema(t *testing.T) {
 		_, err := kaycue.New(tables)
 		isConfigError(t, name, err)
 	}
+}
+
+func TestTimesStoredAsIntegers(t *testing.T) {
+	k := must(kaycue.New(map[string]kaycue.Table{"Calls": {Columns: []kaycue.Column{
+		{Name: "id", Type: kaycue.Long},
+		{Name: "ts", Type: kaycue.DateTime, Unit: kaycue.Milliseconds},
+		{Name: "d", Type: kaycue.Timespan, Unit: kaycue.Seconds},
+	}}}))
+	user := must(k.ForUser(rules{"Calls": kaycue.AllRows()}))
+	out := must(user.Compile("Calls | where ts > datetime(2024-01-01) and d > 1m", kaycue.SQLite))
+	equal(t, out.Params, []any{int64(1704067200000), int64(60)})
+	equal(t, out.Columns, []kaycue.Column{
+		{Name: "id", Type: kaycue.Long}, {Name: "ts", Type: kaycue.DateTime}, {Name: "d", Type: kaycue.Timespan},
+	})
 }
 
 func TestZeroValuesReturnErrors(t *testing.T) {

@@ -9,7 +9,7 @@ import (
 
 // After a WebAssembly failure, the instance must not be used again.
 func TestRecoversFromWebAssemblyFailures(t *testing.T) {
-	k, err := New(map[string]Table{"T": {Columns: []Column{{"a", Long}}}})
+	k, err := New(map[string]Table{"T": {Columns: []Column{{Name: "a", Type: Long}}}})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -36,8 +36,18 @@ const (
 	Real     ColumnType = "real"
 	String   ColumnType = "string"
 	DateTime ColumnType = "datetime"
-	// Timespan appears only in results, as a whole number of microseconds.
+	// Timespan is a duration. A table column of this type needs a [Column.Unit]. In results, it is
+	// always a whole number of microseconds.
 	Timespan ColumnType = "timespan"
+)
+
+// TimeUnit is the unit of a datetime or timespan that the database stores as an integer.
+type TimeUnit string
+
+const (
+	Seconds      TimeUnit = "seconds"
+	Milliseconds TimeUnit = "milliseconds"
+	Microseconds TimeUnit = "microseconds"
 )
 
 // Column is a table column, or a column in the result of a query.
@@ -45,6 +55,10 @@ type Column struct {
 	// Name must match the database exactly when it describes a table column.
 	Name string     `json:"name"`
 	Type ColumnType `json:"type"`
+	// Unit means that the database stores a [DateTime] or [Timespan] column as an integer number of
+	// units. For a DateTime, the number counts from 1970-01-01 UTC. If it is empty, the column has the
+	// database's own type. It is always empty in the result of a query.
+	Unit TimeUnit `json:"-"`
 }
 
 // Table describes one table that users can query.
@@ -144,20 +158,24 @@ func New(tables map[string]Table) (*KayCue, error) {
 		return nil, configErrorf("The tables are nil.")
 	}
 	type wireTable struct {
-		Name    string      `json:"name"`
-		Source  []string    `json:"source"`
-		Columns [][2]string `json:"columns"`
+		Name    string   `json:"name"`
+		Source  []string `json:"source"`
+		Columns [][]any  `json:"columns"`
 	}
 	wire := []wireTable{}
 	for _, name := range slices.Sorted(maps.Keys(tables)) {
-		table := wireTable{name, tables[name].Source, [][2]string{}}
+		table := wireTable{name, tables[name].Source, [][]any{}}
 		if table.Source == nil {
 			table.Source = []string{name}
 		}
 		texts := append([]string{name}, table.Source...)
 		for _, c := range tables[name].Columns {
-			table.Columns = append(table.Columns, [2]string{c.Name, string(c.Type)})
-			texts = append(texts, c.Name, string(c.Type))
+			column := []any{c.Name, c.Type}
+			if c.Unit != "" {
+				column = append(column, message{"unit": c.Unit})
+			}
+			table.Columns = append(table.Columns, column)
+			texts = append(texts, c.Name, string(c.Type), string(c.Unit))
 		}
 		if err := checkText(texts...); err != nil {
 			return nil, err

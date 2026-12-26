@@ -17,7 +17,7 @@ import (
 type wireTable struct {
 	Name    string
 	Source  []string
-	Columns [][2]string
+	Columns [][]any
 }
 
 type wireRule struct {
@@ -41,7 +41,11 @@ func toSchema(tables []wireTable) map[string]kaycue.Table {
 	for _, table := range tables {
 		columns := []kaycue.Column{}
 		for _, c := range table.Columns {
-			columns = append(columns, kaycue.Column{Name: c[0], Type: kaycue.ColumnType(c[1])})
+			column := kaycue.Column{Name: c[0].(string), Type: kaycue.ColumnType(c[1].(string))}
+			if len(c) == 3 {
+				column.Unit = kaycue.TimeUnit(c[2].(map[string]any)["unit"].(string))
+			}
+			columns = append(columns, column)
 		}
 		schema[table.Name] = kaycue.Table{Source: table.Source, Columns: columns}
 	}
@@ -185,6 +189,9 @@ func TestSharedCases(t *testing.T) {
 	shared := must(kaycue.New(toSchema(file.Tables)))
 	for _, c := range file.Cases {
 		t.Run(c.Name, func(t *testing.T) {
+			if c.Name == "rejects an unknown column option" {
+				t.Skip("a Column has only the fields that exist")
+			}
 			response, err := send(shared, c.Request)
 			if message, ok := c.Response["configError"]; ok {
 				isConfigError(t, c.Name, err)
