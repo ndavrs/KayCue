@@ -149,10 +149,23 @@ Treat these rules as one layer of protection. A user may learn something about h
 | `real` | any numeric type | any numeric type | `REAL`, `NUMERIC` |
 | `string` | `text`, `varchar`, `char` | any text type | `TEXT` |
 | `datetime` | `timestamptz`, or `timestamp` holding UTC | `TIMESTAMP`, or `DATETIME` holding UTC | `TEXT` holding ISO 8601 dates |
+| `datetime` with a unit | any signed integer type | the same | the same |
+| `timespan`, always with a unit | any signed integer type | the same | the same |
 
-SQLite has no datetime type. KayCue reads text such as `2024-01-31`, `2024-01-31 10:30:00`, and `2024-01-31T10:30:00.5+05:30`, and treats it as UTC if it has no offset. Numbers, such as Unix timestamps, are not supported. If a query reads one, SQLite reports an "integer overflow" error, because it has no other way to report a bad value.
+If the database stores a `datetime` or `timespan` as an integer, declare its unit, which is `seconds`, `milliseconds`, or `microseconds`. For a `datetime`, the number counts from 1970-01-01 UTC, like a Unix timestamp:
 
-Some comparisons cannot use an index: `string` and `real` columns on MySQL, and `datetime` and `real` columns on SQLite. For large tables, use a `long` column in `where`.
+```php
+'columns' => [
+    'created_at' => ['type' => 'datetime', 'unit' => 'milliseconds'],
+    'duration' => ['type' => 'timespan', 'unit' => 'seconds'],
+]
+```
+
+Users then write queries such as `where created_at > ago(1h) and duration > 30s`. The results do not show the unit: a `datetime` looks like any other, and a `timespan` is always a whole number of microseconds.
+
+SQLite has no datetime type. KayCue reads text such as `2024-01-31`, `2024-01-31 10:30:00`, and `2024-01-31T10:30:00.5+05:30`, and treats it as UTC if it has no offset. Numbers, such as Unix timestamps, need a unit. If a query reads one without it, SQLite reports an "integer overflow" error, because it has no other way to report a bad value.
+
+Some comparisons cannot use an index: `string` and `real` columns on MySQL, and `real` columns and `datetime` columns without a unit on SQLite. For large tables, use a `long` column, or a `datetime` with a unit, in `where`.
 
 ### Read the results
 

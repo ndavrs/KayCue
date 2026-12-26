@@ -167,6 +167,43 @@
       }
     },
     {
+      "name": "compile a stored datetime for SQLite",
+      "request": {
+        "access": [
+          {
+            "hide": [],
+            "rows": "all",
+            "table": "Calls"
+          }
+        ],
+        "dialect": "sqlite",
+        "maxRows": null,
+        "method": "compile",
+        "query": "Calls | where ts > datetime(2024-01-01) and d >= 1.5s | project ts, d"
+      },
+      "response": {
+        "columns": [
+          {
+            "name": "ts",
+            "type": "datetime"
+          },
+          {
+            "name": "d",
+            "type": "timespan"
+          }
+        ],
+        "params": [
+          {
+            "bigInt": "1704067200000"
+          },
+          {
+            "bigInt": "1500"
+          }
+        ],
+        "sql": "WITH kaycue_q0 AS (SELECT t.\"id\" AS c0, t.\"ts\" AS c1, t.\"d\" AS c2 FROM \"app\".\"calls\" AS t), kaycue_q1 AS (SELECT q0.*, ((CASE WHEN c1 IS NULL THEN NULL WHEN typeof(c1) = 'integer' AND c1 BETWEEN -62135596800000 AND 253402300799999 THEN c1 ELSE abs(-9223372036854775807 - 1) END) * 1000) AS c3, ((CASE WHEN c2 IS NULL THEN NULL WHEN typeof(c2) = 'integer' THEN c2 ELSE abs(-9223372036854775807 - 1) END) * 1000) AS c4 FROM kaycue_q0 AS q0), kaycue_q2 AS (SELECT * FROM kaycue_q1 AS q1 WHERE ((c1 > CAST(? AS INTEGER)) AND (c2 >= CAST(? AS INTEGER)))) SELECT strftime('%Y-%m-%dT%H:%M:%S', (c3 - (((c3 % 1000000) + 1000000) % 1000000)) / 1000000, 'unixepoch') || printf('.%06dZ', (((c3 % 1000000) + 1000000) % 1000000)) AS \"ts\", (CASE typeof(c4) WHEN 'real' THEN abs(-9223372036854775807 - 1) ELSE c4 END) AS \"d\" FROM kaycue_q2 AS q2"
+      }
+    },
+    {
       "name": "maxRows limits the result",
       "request": {
         "access": [
@@ -1163,7 +1200,7 @@
         ]
       },
       "response": {
-        "configError": "Table 'T': Column 'a' has the unknown type 'integer'. Use bool, long, real, string, or datetime."
+        "configError": "Table 'T': Column 'a' has the unknown type 'integer'. Use bool, long, real, string, datetime, or timespan."
       }
     },
     {
@@ -1185,6 +1222,108 @@
       },
       "response": {
         "configError": "Table 'T': The source name is not valid."
+      }
+    },
+    {
+      "name": "rejects an unknown unit",
+      "request": {
+        "method": "setSchema",
+        "tables": [
+          {
+            "columns": [
+              [
+                "ts",
+                "datetime",
+                {
+                  "unit": "minutes"
+                }
+              ]
+            ],
+            "name": "T",
+            "source": [
+              "T"
+            ]
+          }
+        ]
+      },
+      "response": {
+        "configError": "Table 'T': Column 'ts': The unit must be 'seconds', 'milliseconds', or 'microseconds'."
+      }
+    },
+    {
+      "name": "rejects an unknown column option",
+      "request": {
+        "method": "setSchema",
+        "tables": [
+          {
+            "columns": [
+              [
+                "ts",
+                "datetime",
+                {
+                  "unit": "seconds",
+                  "zone": "UTC"
+                }
+              ]
+            ],
+            "name": "T",
+            "source": [
+              "T"
+            ]
+          }
+        ]
+      },
+      "response": {
+        "configError": "Table 'T': Column 'ts': The option 'zone' is unknown. The only option is 'unit'."
+      }
+    },
+    {
+      "name": "rejects a timespan column without a unit",
+      "request": {
+        "method": "setSchema",
+        "tables": [
+          {
+            "columns": [
+              [
+                "d",
+                "timespan"
+              ]
+            ],
+            "name": "T",
+            "source": [
+              "T"
+            ]
+          }
+        ]
+      },
+      "response": {
+        "configError": "Table 'T': Column 'd': A timespan column must be stored as an integer number of seconds, milliseconds, or microseconds."
+      }
+    },
+    {
+      "name": "rejects a unit on a string column",
+      "request": {
+        "method": "setSchema",
+        "tables": [
+          {
+            "columns": [
+              [
+                "s",
+                "string",
+                {
+                  "unit": "seconds"
+                }
+              ]
+            ],
+            "name": "T",
+            "source": [
+              "T"
+            ]
+          }
+        ]
+      },
+      "response": {
+        "configError": "Table 'T': Column 's': Only datetime and timespan columns can be stored as a number of units."
       }
     }
   ],
@@ -1220,6 +1359,33 @@
       "source": [
         "app",
         "events"
+      ]
+    },
+    {
+      "columns": [
+        [
+          "id",
+          "long"
+        ],
+        [
+          "ts",
+          "datetime",
+          {
+            "unit": "milliseconds"
+          }
+        ],
+        [
+          "d",
+          "timespan",
+          {
+            "unit": "milliseconds"
+          }
+        ]
+      ],
+      "name": "Calls",
+      "source": [
+        "app",
+        "calls"
       ]
     },
     {

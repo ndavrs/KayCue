@@ -7,8 +7,11 @@ import { KayCue, KayCueConfigError, KqlError } from "../src/index.js";
 
 const { tables, cases } = JSON.parse(readFileSync(new URL("../../../crates/kaycue-wasm/cases.json", import.meta.url), "utf8"));
 
+const toColumn = ([name, type, options]) => [name, options ? { type, ...options } : type];
 const toSchema = (tables) => ({
-  tables: Object.fromEntries(tables.map(({ name, source, columns }) => [name, { source, columns: Object.fromEntries(columns) }])),
+  tables: Object.fromEntries(
+    tables.map(({ name, source, columns }) => [name, { source, columns: Object.fromEntries(columns.map(toColumn)) }]),
+  ),
 });
 const toValue = (value) => ("bigInt" in value ? BigInt(value.bigInt) : Object.values(value)[0]);
 const toRule = ({ rows, hide }) => {

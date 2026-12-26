@@ -82,6 +82,26 @@ function wireAccess(tables) {
   });
 }
 
+/** A column is the name of its type, or an object that also has the unit of a stored integer. */
+function wireColumn(name, column, table) {
+  if (typeof column === "string") {
+    return [name, column];
+  }
+  const what = `The column '${name}' of the table '${table}'`;
+  checkOptions(column, ["type", "unit"], what);
+  const { type, unit } = column;
+  if (typeof type !== "string") {
+    throw new KayCueConfigError(`${what} needs a 'type'.`);
+  }
+  if (!("unit" in column)) {
+    return [name, type];
+  }
+  if (typeof unit !== "string") {
+    throw new KayCueConfigError(`${what}: 'unit' must be a string, but it is ${String(unit)}.`);
+  }
+  return [name, type, { unit }];
+}
+
 function wireTables(tables) {
   if (!isPlainObject(tables)) {
     throw new KayCueConfigError("'tables' must be an object.");
@@ -92,7 +112,11 @@ function wireTables(tables) {
     if (!isPlainObject(columns)) {
       throw new KayCueConfigError(`The table '${name}' needs 'columns'.`);
     }
-    return { name, source: Array.isArray(source) ? source : [source], columns: Object.entries(columns) };
+    return {
+      name,
+      source: Array.isArray(source) ? source : [source],
+      columns: Object.entries(columns).map(([column, definition]) => wireColumn(column, definition, name)),
+    };
   });
 }
 

@@ -43,6 +43,48 @@ impl fmt::Display for ScalarType {
     }
 }
 
+/// The unit of a datetime or timespan that the database stores as an integer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TimeUnit {
+    /// Whole seconds.
+    Seconds,
+    /// Whole milliseconds.
+    Milliseconds,
+    /// Whole microseconds.
+    Microseconds,
+}
+
+impl TimeUnit {
+    /// The unit's name in the wrapper protocol, such as `milliseconds`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            TimeUnit::Seconds => "seconds",
+            TimeUnit::Milliseconds => "milliseconds",
+            TimeUnit::Microseconds => "microseconds",
+        }
+    }
+
+    /// The number of microseconds in one unit.
+    pub fn micros(self) -> i64 {
+        match self {
+            TimeUnit::Seconds => 1_000_000,
+            TimeUnit::Milliseconds => 1_000,
+            TimeUnit::Microseconds => 1,
+        }
+    }
+}
+
+/// How the database stores a column's values.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Storage {
+    /// The database type that the crate documentation lists for the column's type.
+    #[default]
+    Native,
+    /// An integer count of the unit. For a datetime, the count starts at 1970-01-01 UTC.
+    /// Only `datetime` and `timespan` columns can have it, and `timespan` columns require it.
+    Integer(TimeUnit),
+}
+
 /// A value that the application binds to a query, or supplies in a row filter.
 ///
 /// Dates are bound as [`Value::String`], and the generated SQL converts them, so

@@ -1,13 +1,13 @@
 //! Resolves names, applies the access policy, checks types, and builds the plan.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::ast::{self, BinaryOp, Literal, NamedExpr, OpKind, TextOp};
 use crate::catalog;
 use crate::diagnostic::{Diagnostic, DiagnosticCode, Span};
 use crate::plan::*;
 use crate::schema::{check_column_name, AccessPolicy, ConfigError, RowFilter, Schema, Table};
-use crate::types::{ScalarType, Value};
+use crate::types::{ScalarType, Storage, TimeUnit, Value};
 
 /// MySQL allows about 60 nested subqueries, and each step needs one.
 const MAX_STEPS: usize = 40;
@@ -66,7 +66,7 @@ pub(crate) fn check_policy(schema: &Schema, policy: &AccessPolicy) -> Result<(),
             )));
         }
         for column in columns {
-            if !schema.tables[name].columns.iter().any(|(c, _)| c == column) {
+            if !schema.tables[name].columns.iter().any(|(c, ..)| c == column) {
                 return Err(ConfigError(format!("The access policy hides an unknown column '{column}' in '{name}'.")));
             }
         }
@@ -88,7 +88,7 @@ pub(crate) fn check_policy(schema: &Schema, policy: &AccessPolicy) -> Result<(),
 /// Scan columns are numbered in schema order, so a column's id is its position in the table.
 fn policy_filter(filter: &RowFilter, table: &Table) -> Result<Expr, ConfigError> {
     let column = |name: &String| {
-        let position = table.columns.iter().position(|(c, _)| c == name);
+        let position = table.columns.iter().position(|(c, ..)| c == name);
         let id = position
             .ok_or_else(|| ConfigError(format!("A row filter uses an unknown column '{name}' in '{}'.", table.name)))?;
         Ok(Box::new(Expr::new(ExprKind::Column(id), table.columns[id].1)))
@@ -142,6 +142,7 @@ pub(crate) fn bind(
         scope: Scope { columns: Vec::new(), uncertain: true },
         column_costs: Vec::new(),
         overflowing: BTreeSet::new(),
+        stored: BTreeMap::new(),
         steps: Vec::new(),
         total_cost: 0,
         aggregates: None,
@@ -153,18 +154,32 @@ pub(crate) fn bind(
         if let Some(table) = table {
             source.clone_from(&table.source);
             let hidden = policy.hidden.get(&table.name);
-            for (id, (column, ty)) in table.columns.iter().enumerate() {
-                scan.push(ScanColumn { id, name: column.clone(), ty: *ty });
+            for (id, (column, ty, storage)) in table.columns.iter().enumerate() {
+                let scan_type = if *storage == Storage::Native { *ty } else { ScalarType::Long };
+                scan.push(ScanColumn { id, name: column.clone(), ty: scan_type });
                 binder.column_costs.push(1);
-                if !hidden.is_some_and(|h| h.contains(column)) {
-                    binder.scope.columns.push(ScopeColumn { name: column.clone(), ty: *ty, id });
-                }
             }
             binder.scope.uncertain = false;
             if let Some(filter) = &policy.rules[&table.name] {
                 let filter = policy_filter(filter, table)?;
                 let _ = binder.charge(name.span, &filter);
                 binder.steps.push(Step::Filter(filter));
+            }
+            let mut converted = Vec::new();
+            for (raw, (column, ty, storage)) in table.columns.iter().enumerate() {
+                if hidden.is_some_and(|h| h.contains(column)) {
+                    continue;
+                }
+                let mut id = raw;
+                if let Storage::Integer(unit) = *storage {
+                    let value = Box::new(Expr::new(ExprKind::Column(raw), ScalarType::Long));
+                    id = binder.column_for(Expr::new(ExprKind::FromUnits { value, unit }, *ty), &mut converted);
+                    binder.stored.insert(id, (raw, unit));
+                }
+                binder.scope.columns.push(ScopeColumn { name: column.clone(), ty: *ty, id });
+            }
+            if !converted.is_empty() {
+                binder.steps.push(Step::Compute(converted));
             }
         } else {
             // The same message covers a missing table and a forbidden one, so that the
@@ -200,7 +215,8 @@ pub(crate) fn bind(
     }
     let output =
         binder.scope.columns.iter().map(|c| OutputColumn { name: c.name.clone(), id: c.id, ty: c.ty }).collect();
-    let plan = Plan { source, scan, steps: binder.steps, output };
+    let mut plan = Plan { source, scan, steps: binder.steps, output };
+    plan.remove_unused_conversions();
     let complete = binder.diagnostics.is_empty() && !binder.scope.uncertain;
     Ok(Bound { plan: complete.then_some(plan), diagnostics: binder.diagnostics, scopes })
 }
@@ -212,6 +228,9 @@ struct Binder {
     column_costs: Vec<u64>,
     /// Columns whose [`Expr::may_overflow`] is true.
     overflowing: BTreeSet<ColumnId>,
+    /// For each datetime or timespan that was converted from a stored integer, the column that
+    /// still holds the integer, and its unit. Empty after an aggregation, which drops that column.
+    stored: BTreeMap<ColumnId, (ColumnId, TimeUnit)>,
     steps: Vec<Step>,
     total_cost: u64,
     /// Present while binding `summarize` expressions, outside any aggregate call.
@@ -220,6 +239,22 @@ struct Binder {
 
 fn boxed(expr: Expr) -> Box<Expr> {
     Box::new(expr)
+}
+
+/// Converts a constant datetime or timespan to a whole number of units, to compare it with a
+/// stored integer. Returns `None` if the database would have to compute a timespan.
+fn bound(constant: &Expr, unit: TimeUnit, round_up: bool) -> Option<Expr> {
+    match constant.kind {
+        ExprKind::Literal(Literal::DateTime(v) | Literal::Timespan(v)) => {
+            let rounds_up = round_up && v.rem_euclid(unit.micros()) != 0;
+            Some(Expr::literal(Literal::Long(v.div_euclid(unit.micros()) + i64::from(rounds_up))))
+        }
+        _ if constant.ty == ScalarType::DateTime && constant.is_constant_time() => {
+            let kind = ExprKind::ToUnits { value: boxed(constant.clone()), unit, round_up };
+            Some(Expr::new(kind, ScalarType::Long))
+        }
+        _ => None,
+    }
 }
 
 fn to_real(expr: Expr) -> Expr {
@@ -369,6 +404,7 @@ impl Binder {
             self.column_costs[*key] = 1;
             self.overflowing.remove(key);
         }
+        self.stored.clear();
         self.steps.push(Step::Aggregate { keys, aggregates });
     }
 
@@ -387,8 +423,49 @@ impl Binder {
         Ok(bound)
     }
 
+    /// If the expression is a column that was converted from a stored integer, returns the column
+    /// that holds the integer, and its unit.
+    fn stored_side(&self, expr: &Expr) -> Option<(Expr, TimeUnit)> {
+        let ExprKind::Column(id) = expr.kind else { return None };
+        let (raw, unit) = *self.stored.get(&id)?;
+        Some((Expr::new(ExprKind::Column(raw), ScalarType::Long), unit))
+    }
+
+    /// Compares the stored integer with a constant, so that the database can use an index.
+    /// Returns `None` if this is not such a comparison.
+    fn stored_compare(&self, op: CompareOp, left: &Expr, right: &Expr) -> Option<ExprKind> {
+        let Some((raw, unit)) = self.stored_side(left) else {
+            self.stored_side(right)?;
+            let flipped = match op {
+                CompareOp::Lt => CompareOp::Gt,
+                CompareOp::Le => CompareOp::Ge,
+                CompareOp::Gt => CompareOp::Lt,
+                CompareOp::Ge => CompareOp::Le,
+            };
+            return self.stored_compare(flipped, right, left);
+        };
+        // `x > 1.5` means `x > 1` for a whole number, and `x >= 1.5` means `x >= 2`.
+        let limit = bound(right, unit, matches!(op, CompareOp::Ge | CompareOp::Lt))?;
+        Some(ExprKind::Compare { op, left: boxed(raw), right: boxed(limit) })
+    }
+
+    /// Like [`Self::stored_compare`], for equality with a literal that is a whole number of units.
+    fn stored_equal(&self, left: &Expr, right: &Expr, negated: bool) -> Option<ExprKind> {
+        let (column, literal) = if left.is_literal() { (right, left) } else { (left, right) };
+        let (raw, unit) = self.stored_side(column)?;
+        match literal.kind {
+            ExprKind::Literal(Literal::DateTime(v) | Literal::Timespan(v)) if v % unit.micros() == 0 => {
+                let value = Expr::literal(Literal::Long(v / unit.micros()));
+                Some(ExprKind::Equal { left: boxed(raw), right: boxed(value), negated })
+            }
+            _ => None,
+        }
+    }
+
     fn sort_key(&mut self, key: &ast::SortKey) -> Bind<SortKey> {
         let expr = self.checked(&key.expr)?;
+        // The stored integers have the same order, and the database can use an index for them.
+        let expr = self.stored_side(&expr).map_or(expr, |(raw, _)| raw);
         if expr.is_literal() {
             return self.fail(
                 key.expr.span,
@@ -627,6 +704,10 @@ impl Binder {
                         format!("'between' cannot compare a {} with a range from {} to {}.", i.ty, l.ty, h.ty);
                     return self.mismatch(span, message);
                 }
+                let stored = self
+                    .stored_side(&i)
+                    .and_then(|(raw, unit)| Some((raw, bound(&l, unit, true)?, bound(&h, unit, false)?)));
+                let (i, l, h) = stored.unwrap_or((i, l, h));
                 let inside = ExprKind::Between { item: boxed(i), low: boxed(l), high: boxed(h) };
                 if !negated {
                     (inside, Bool)
@@ -664,7 +745,9 @@ impl Binder {
             if !same || !matches!(left.ty, Long | Real | DateTime | Timespan) {
                 return self.mismatch(span, format!("Cannot compare the order of a {} and a {}.", types.0, types.1));
             }
-            return Ok(Expr::new(ExprKind::Compare { op, left: boxed(left), right: boxed(right) }, Bool));
+            let stored = self.stored_compare(op, &left, &right);
+            let kind = stored.unwrap_or_else(|| ExprKind::Compare { op, left: boxed(left), right: boxed(right) });
+            return Ok(Expr::new(kind, Bool));
         }
         let Some((op, symbol)) = arith else {
             let ignore_case = matches!(op, B::EqIgnoreCase | B::NeIgnoreCase);
@@ -678,7 +761,9 @@ impl Binder {
                 (left, right)
             };
             let negated = matches!(op, B::Ne | B::NeIgnoreCase);
-            return Ok(Expr::new(ExprKind::Equal { left: boxed(left), right: boxed(right), negated }, Bool));
+            let stored = self.stored_equal(&left, &right, negated);
+            let kind = stored.unwrap_or_else(|| ExprKind::Equal { left: boxed(left), right: boxed(right), negated });
+            return Ok(Expr::new(kind, Bool));
         };
         let ty = left.ty;
         let kind = match (op, left.ty, right.ty) {
@@ -733,7 +818,7 @@ impl Binder {
             };
             let (aggregate, ty) = self.aggregate_call(name, args, span)?;
             let id = self.new_column(1);
-            let may_overflow = matches!(&aggregate, Aggregate::Sum(e) if e.may_overflow);
+            let may_overflow = matches!(&aggregate, Aggregate::Sum(e) | Aggregate::AvgTimespan(e) if e.may_overflow);
             if may_overflow {
                 self.overflowing.insert(id);
             }
@@ -867,7 +952,7 @@ impl Binder {
         let ty = arg.ty;
         let accepted: &[ScalarType] = match name.name.as_str() {
             "countif" => &[Bool],
-            "sum" | "avg" => &[Long, Real],
+            "sum" | "avg" => &[Long, Real, Timespan],
             "min" | "max" => &[Long, Real, DateTime, Timespan],
             _ => &[ty],
         };
@@ -877,6 +962,7 @@ impl Binder {
         Ok(match name.name.as_str() {
             "countif" => (Aggregate::CountIf(arg), Long),
             "sum" => (Aggregate::Sum(arg), ty),
+            "avg" if ty == Timespan => (Aggregate::AvgTimespan(arg), ty),
             "avg" => (Aggregate::Avg(to_real(arg)), Real),
             "min" => (Aggregate::Min(arg), ty),
             "max" => (Aggregate::Max(arg), ty),

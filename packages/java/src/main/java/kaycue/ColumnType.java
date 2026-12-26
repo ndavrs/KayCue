@@ -7,7 +7,7 @@ public enum ColumnType {
     REAL("real"),
     STRING("string"),
     DATETIME("datetime"),
-    /** A whole number of microseconds. Only results can have this type, and not the columns of a {@link Table}. */
+    /** A duration. A column of a {@link Table} needs a {@link TimeUnit}. Results contain a whole number of microseconds. */
     TIMESPAN("timespan");
 
     final String wireName;
@@ -23,6 +23,6 @@ public enum ColumnType {
                 return type;
             }
         }
-        throw new KayCueConfigException("Unknown column type '" + name + "'. Use bool, long, real, string, or datetime.");
+        throw new KayCueConfigException("Unknown column type '" + name + "'. Use bool, long, real, string, datetime, or timespan.");
     }
 }

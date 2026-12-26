@@ -30,7 +30,11 @@ import org.junit.jupiter.api.TestFactory;
 class CasesTest {
     /** This package rejects these before it calls the core, so its messages are its own. */
     private static final Set<String> CHECKED_HERE =
-            Set.of("an unknown dialect", "rejects a filter without conditions", "rejects an unknown column type");
+            Set.of("an unknown dialect", "rejects a filter without conditions", "rejects an unknown column type",
+                    "rejects an unknown unit");
+
+    /** The methods of {@link Table} cannot express this mistake. */
+    private static final String IMPOSSIBLE = "rejects an unknown column option";
 
     private static KayCue shared;
 
@@ -40,6 +44,7 @@ class CasesTest {
         shared = new KayCue(toSchema(file.getAsJsonArray("tables")));
         assertFalse(file.getAsJsonArray("cases").isEmpty());
         return stream(file.getAsJsonArray("cases")).map(JsonElement::getAsJsonObject)
+                .filter(c -> !c.get("name").getAsString().equals(IMPOSSIBLE))
                 .map(c -> DynamicTest.dynamicTest(c.get("name").getAsString(), () -> run(c)));
     }
 
@@ -125,8 +130,15 @@ class CasesTest {
         for (JsonElement element : tables) {
             JsonObject wire = element.getAsJsonObject();
             Table table = new Table().source(strings(wire.getAsJsonArray("source")));
-            for (JsonElement column : wire.getAsJsonArray("columns")) {
-                table.column(column.getAsJsonArray().get(0).getAsString(), ColumnType.fromName(column.getAsJsonArray().get(1).getAsString()));
+            for (JsonElement item : wire.getAsJsonArray("columns")) {
+                JsonArray column = item.getAsJsonArray();
+                String name = column.get(0).getAsString();
+                ColumnType type = ColumnType.fromName(column.get(1).getAsString());
+                if (column.size() == 2) {
+                    table.column(name, type);
+                } else {
+                    table.column(name, type, TimeUnit.fromName(column.get(2).getAsJsonObject().get("unit").getAsString()));
+                }
             }
             schema.put(wire.get("name").getAsString(), table);
         }

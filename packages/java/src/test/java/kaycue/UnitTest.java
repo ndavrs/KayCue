@@ -202,11 +202,14 @@ class UnitTest {
         rejected(() -> new KayCue(Collections.singletonMap("T", null)));
         rejected(() -> new KayCue(Collections.singletonMap(null, events())));
         for (Table table : List.of(new Table(), new Table().column("a", ColumnType.TIMESPAN), new Table().column("", LONG),
+                new Table().column("a", LONG, TimeUnit.SECONDS),
                 new Table().column("a", LONG).column("a", LONG), new Table().column("a", LONG).source(),
                 new Table().column("a", LONG).source(""), new Table().column("a", LONG).source("a\0"))) {
             rejected(() -> new KayCue(Map.of("T", table)));
         }
         rejected(() -> new Table().column("a", null));
+        rejected(() -> new Table().column("a", null, TimeUnit.SECONDS));
+        rejected(() -> new Table().column("a", DATETIME, null));
         rejected(() -> new Table().column(null, LONG));
         rejected(() -> new Table().source((String[]) null));
         rejected(() -> new Table().source("a", null));
@@ -224,6 +227,18 @@ class UnitTest {
         rejected(() -> Dialect.fromName("oracle"));
         rejected(() -> Dialect.fromName(null));
         rejected(() -> ColumnType.fromName("integer"));
+        rejected(() -> TimeUnit.fromName("minutes"));
+        rejected(() -> TimeUnit.fromName(null));
+    }
+
+    @Test
+    void readsDatetimesAndTimespansThatAreStoredAsIntegers() {
+        Table calls = new Table().column("id", LONG).column("ts", DATETIME, TimeUnit.MILLISECONDS)
+                .column("d", ColumnType.TIMESPAN, TimeUnit.SECONDS);
+        CompiledQuery query = new KayCue(Map.of("Calls", calls)).forUser(Map.of("Calls", Access.allRows()))
+                .compile("Calls | where ts > datetime(2024-01-01) and d > 1m", Dialect.SQLITE);
+        assertEquals(List.of(1704067200000L, 60L), query.params());
+        assertEquals(List.of(LONG, DATETIME, ColumnType.TIMESPAN), query.columns().stream().map(CompiledQuery.Column::type).toList());
     }
 
     @Test
@@ -233,6 +248,7 @@ class UnitTest {
         try {
             assertEquals(Dialect.SQLITE, user.compile("Events", Dialect.SQLITE).dialect());
             assertEquals(ColumnType.TIMESPAN, ColumnType.fromName("timespan"));
+            assertEquals(TimeUnit.MILLISECONDS, TimeUnit.fromName("milliseconds"));
         } finally {
             Locale.setDefault(before);
         }
@@ -324,7 +340,11 @@ class UnitTest {
         assertEquals(queries.compile(query, Dialect.MYSQL).sql(), queries.compile(query, Dialect.MYSQL).jdbcSql());
 
         // Every query that the core is tested with.
-        UserQueries limited = kaycue.forUser(Map.of("Events", tenant(42)), 1000);
+        Table calls = new Table().column("id", LONG).column("ts", DATETIME, TimeUnit.MILLISECONDS)
+                .column("started", DATETIME, TimeUnit.SECONDS).column("d", ColumnType.TIMESPAN, TimeUnit.MILLISECONDS)
+                .column("us", ColumnType.TIMESPAN, TimeUnit.MICROSECONDS);
+        UserQueries limited = new KayCue(Map.of("Events", events(), "Calls", calls))
+                .forUser(Map.of("Events", tenant(42), "Calls", Access.allRows()), 1000);
         for (String line : Files.readAllLines(QUERIES)) {
             CompiledQuery compiled = limited.compile(line, Dialect.POSTGRES);
             String sql = compiled.sql();

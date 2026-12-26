@@ -37,11 +37,17 @@
 //! | `Real` | any numeric type, converted to 64-bit floating point | the same | `REAL`, `NUMERIC` |
 //! | `String` | `text`, `varchar`, `char`, with a deterministic collation | any text type | `TEXT` |
 //! | `DateTime` | `timestamptz`, or `timestamp` and `date` holding UTC | `TIMESTAMP`, or `DATETIME` holding UTC | `TEXT` holding ISO 8601 |
+//! | `DateTime` with [`Storage::Integer`] | any signed integer type, counting from 1970-01-01 UTC | the same | the same |
+//! | `Timespan`, always with [`Storage::Integer`] | any signed integer type | the same | the same |
 //!
 //! SQLite does not enforce column types, so its columns must really hold the declared type. It
 //! returns datetimes as text such as `2024-01-31T10:30:00.000000Z`. A stored datetime that is not
 //! ISO 8601 makes the query fail with "integer overflow", because SQLite has no better way to
 //! report an error.
+//!
+//! [`Storage::Integer`] never shows in a result. The query returns such a datetime like any other,
+//! and every timespan as a whole number of microseconds. A stored integer that is not a datetime
+//! from 0001-01-01 to 9999-12-31 makes a query that reads it fail.
 //!
 //! # Differences from Kusto
 //!
@@ -52,6 +58,11 @@
 //! - A `real` that overflows gives infinity on SQLite, like in Kusto, and an error on the others.
 //! - `dcount()` is exact, and not an estimate.
 //! - Datetimes and timespans have microsecond precision, and not 100 nanoseconds.
+//! - Where possible, comparing a column that has [`Storage::Integer`] with a constant, or sorting by
+//!   it, uses the stored integer directly, so that the database can use an index. Such a comparison
+//!   does not notice a stored value that is outside the supported range or, on SQLite, not an
+//!   integer. A computed timespan such as `1h + 5m`, and `==` or `!=` with a value that is not a whole
+//!   number of units, still convert the column.
 //!
 //! # Platform independence
 //!
@@ -76,7 +87,7 @@ pub use assist::{CompletionItem, CompletionKind, Completions, Hover};
 pub use diagnostic::{Diagnostic, DiagnosticCode, Span};
 pub use schema::{AccessPolicy, ConfigError, RowFilter, Schema, Table};
 pub use sql::Dialect;
-pub use types::{ScalarType, Value};
+pub use types::{ScalarType, Storage, TimeUnit, Value};
 
 /// The longest query text that KayCue accepts, in bytes.
 pub const MAX_QUERY_BYTES: usize = 64 * 1024;

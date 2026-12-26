@@ -5,10 +5,21 @@
 
 use std::time::UNIX_EPOCH;
 
-use kaycue::{AccessPolicy, CompiledQuery, Dialect, RowFilter, ScalarType, Schema, Table, Translator, Value};
+use kaycue::{
+    AccessPolicy, CompiledQuery, Dialect, RowFilter, ScalarType, Schema, Storage, Table, TimeUnit, Translator, Value,
+};
 use mysql::prelude::Queryable;
 
 const TABLE: &str = "kaycue_test_events";
+
+/// Datetimes and timespans stored as integers. One column has only 32 bits.
+const CALLS: &str = "kaycue_test_calls";
+const CALLS_COLUMNS: &str = "(id int, ts bigint, started int, d bigint, us bigint)";
+const CALLS_ROWS: &str = "(1, 1704067200000, 1704067200, 1500, 1500),
+    (2, 1704067200001, 2147483647, 1, 1),
+    (3, -1, -1, -1, -1),
+    (4, NULL, NULL, NULL, NULL),
+    (5, 1704070800000, 0, 0, 2)";
 
 /// The column types and values are chosen to differ from the defaults that queries could
 /// wrongly rely on: 32-bit integers, 32-bit floats, a case-insensitive collation, and nulls.
@@ -68,7 +79,10 @@ fn connect() -> Databases {
             rows("2", "0", "0.10000000149011612")
         ))
         .unwrap();
-    Databases { postgres, mysql, sqlite }
+    let mut db = Databases { postgres, mysql, sqlite };
+    db.execute(&format!("CREATE TEMPORARY TABLE {CALLS} {CALLS_COLUMNS}"));
+    db.execute(&format!("INSERT INTO {CALLS} VALUES {CALLS_ROWS}"));
+    db
 }
 
 fn show_real(v: f64) -> String {
@@ -76,6 +90,13 @@ fn show_real(v: f64) -> String {
 }
 
 impl Databases {
+    /// Runs a statement that is the same on every database.
+    fn execute(&mut self, sql: &str) {
+        self.postgres.batch_execute(sql).unwrap();
+        self.mysql.query_drop(sql).unwrap();
+        self.sqlite.execute_batch(sql).unwrap();
+    }
+
     fn postgres(&mut self, q: &CompiledQuery) -> Result<Vec<String>, String> {
         let params: Vec<&(dyn postgres::types::ToSql + Sync)> = q
             .params
@@ -205,11 +226,31 @@ fn policy() -> AccessPolicy {
     AccessPolicy::new().allow_rows("T", RowFilter::equals("tenant", 1)).hide_column("T", "tenant")
 }
 
-/// Runs each query on both databases. The rows are in order, and separated by `;`.
+fn calls_table(name: &str) -> Table {
+    Table::new(name)
+        .source([CALLS])
+        .column("id", ScalarType::Long)
+        .stored_column("ts", ScalarType::DateTime, Storage::Integer(TimeUnit::Milliseconds))
+        .stored_column("started", ScalarType::DateTime, Storage::Integer(TimeUnit::Seconds))
+        .stored_column("d", ScalarType::Timespan, Storage::Integer(TimeUnit::Milliseconds))
+        .stored_column("us", ScalarType::Timespan, Storage::Integer(TimeUnit::Microseconds))
+}
+
+/// Runs each query on every database. The rows are in order, and separated by `;`.
 #[track_caller]
 fn expect(cases: &[(&str, &str)]) {
-    let (schema, policy) = (schema(), policy());
-    let translator = Translator::new(&schema, &policy).unwrap();
+    expect_on(&schema(), &policy(), cases);
+}
+
+/// Like [`expect`], for the table `C`, whose times are stored as integers.
+#[track_caller]
+fn expect_calls(cases: &[(&str, &str)]) {
+    expect_on(&Schema::new([calls_table("C")]).unwrap(), &AccessPolicy::new().allow_all_rows("C"), cases);
+}
+
+#[track_caller]
+fn expect_on(schema: &Schema, policy: &AccessPolicy, cases: &[(&str, &str)]) {
+    let translator = Translator::new(schema, policy).unwrap();
     let mut db = connect();
     let mut failures = Vec::new();
     for (query, expected) in cases {
@@ -444,20 +485,253 @@ fn overflow_is_an_error_and_not_a_wrong_result() {
     assert_eq!(db.sqlite(&translator.compile(query, Dialect::Sqlite).unwrap()).unwrap(), ["inf"]);
 }
 
+#[test]
+fn stored_time_columns() {
+    expect_calls(&[
+        (
+            "C | sort by id asc | project ts, started",
+            "1704067200000000us 1704067200000000us; 1704067200001000us 2147483647000000us; -1000us -1000000us; \
+             null null; 1704070800000000us 0us",
+        ),
+        ("C | sort by id asc | project d, us", "1500000 1500; 1000 1; -1000 -1; null null; 0 2"),
+        (
+            "C | sort by id asc | project x = ts + d",
+            "1704067201500000us; 1704067200002000us; -2000us; null; 1704070800000000us",
+        ),
+        ("C | sort by id asc | project x = ts - started", "0; -443416446999000; 999000; null; 1704070800000000"),
+        (
+            "C | sort by id asc | project x = bin(ts, 1h)",
+            "1704067200000000us; 1704067200000000us; -3600000000us; null; 1704070800000000us",
+        ),
+        (
+            "C | summarize min(ts), max(ts), min(d), max(d), count() by k = isnull(id)",
+            "false -1000us 1704070800000000us -1000 1500000 5",
+        ),
+        ("C | sort by ts | project id", "5; 2; 1; 3; 4"),
+        ("C | sort by d asc | project id", "4; 3; 5; 2; 1"),
+        ("C | where isnull(ts) or isnull(d) | project id", "4"),
+        ("C | where ts == ts and d == d | count", "4"),
+    ]);
+}
+
+/// A stored value that cannot be converted fails only the queries that read it.
+#[test]
+fn unused_stored_columns_are_not_converted() {
+    let schema = Schema::new([calls_table("C")]).unwrap();
+    let policy = AccessPolicy::new().allow_all_rows("C");
+    let translator = Translator::new(&schema, &policy).unwrap();
+    let mut db = connect();
+    db.execute(&format!("DELETE FROM {CALLS}"));
+    db.execute(&format!("INSERT INTO {CALLS} VALUES (1, 9223372036854775807, 0, 9223372036854775807, 0)"));
+    for (query, valid) in [
+        ("C | take 100 | project id", true),
+        ("C | sort by ts | take 1 | project id", true),
+        ("C | top 1 by d | project id", true),
+        ("C | where ts > datetime(2024-01-01) | take 5 | project id", true),
+        ("C | extend x = ts | take 5 | project id, started", true),
+        ("C | take 5 | project ts", false),
+        ("C | summarize by d", false),
+        ("C | summarize x = max(ts)", false),
+    ] {
+        let compile = |d| translator.compile(query, d).unwrap();
+        let (pg, my, lite) = (compile(Dialect::Postgres), compile(Dialect::MySql), compile(Dialect::Sqlite));
+        for (name, result) in [("postgres", db.postgres(&pg)), ("mysql", db.mysql(&my)), ("sqlite", db.sqlite(&lite))] {
+            assert_eq!(result.is_ok(), valid, "{name}: {query}: {result:?}");
+        }
+    }
+}
+
+#[test]
+fn timespan_aggregates() {
+    expect_calls(&[
+        ("C | summarize sum(d), avg(d), sum(us), avg(us)", "1500000 375000 1502 375"),
+        (
+            "C | summarize sum(d), avg(d) by ts = bin(ts, 1h) | sort by ts asc",
+            "null 0 null; -3600000000us -1000 -1000; 1704067200000000us 1501000 750500; 1704070800000000us 0 0",
+        ),
+        // The mean of 1 and 2 is 1.5, which is cut off toward zero.
+        ("C | where id in (2, 5) | summarize a = avg(us), b = avg(-us)", "1 -1"),
+        ("C | where false | summarize sum(d), avg(d)", "0 null"),
+        ("C | where id == 4 | summarize sum(d), avg(d)", "0 null"),
+        ("C | summarize x = avg(d) > 0.3s, y = sum(d) - avg(d)", "true 1125000"),
+    ]);
+    let schema = Schema::new([calls_table("C")]).unwrap();
+    let policy = AccessPolicy::new().allow_all_rows("C");
+    let translator = Translator::new(&schema, &policy).unwrap();
+    let mut db = connect();
+    // Each of these is about 94% of the largest timespan, and one more addition overflows.
+    let large = format!("d{}", " + 10000000d".repeat(10));
+    for query in [
+        format!("C | summarize x = sum({large})"),
+        format!("C | summarize x = avg({large})"),
+        format!("C | where id == 1 | summarize x = sum({large} + 10000000d)"),
+        format!("C | where id == 1 | summarize x = avg({large} + 10000000d)"),
+        format!("C | where id == 1 | summarize x = avg({large} + 10000000d) | where x > 1s | count"),
+    ] {
+        let query = query.as_str();
+        assert!(db.postgres(&translator.compile(query, Dialect::Postgres).unwrap()).is_err(), "postgres: {query}");
+        assert!(db.mysql(&translator.compile(query, Dialect::MySql).unwrap()).is_err(), "mysql: {query}");
+        let error = db.sqlite(&translator.compile(query, Dialect::Sqlite).unwrap()).unwrap_err();
+        assert!(error.contains("integer overflow"), "sqlite: {query}: {error}");
+    }
+    // One such value alone is fine.
+    expect_calls(&[(&format!("C | where id == 5 | summarize x = avg({large})"), "8640000000000000000")]);
+}
+
+#[test]
+fn stored_datetimes_out_of_range_fail() {
+    let schema = Schema::new([calls_table("C")]).unwrap();
+    let policy = AccessPolicy::new().allow_all_rows("C");
+    let translator = Translator::new(&schema, &policy).unwrap();
+    let mut db = connect();
+    // Every unit accepts exactly the range from 0001-01-01 to 9999-12-31T23:59:59.999999.
+    let units = [
+        (TimeUnit::Seconds, -62_135_596_800, 253_402_300_799),
+        (TimeUnit::Milliseconds, -62_135_596_800_000, 253_402_300_799_999),
+        (TimeUnit::Microseconds, -62_135_596_800_000_000, 253_402_300_799_999_999),
+    ];
+    for (unit, low, high) in units {
+        let table = Table::new("C").source([CALLS]).stored_column("ts", ScalarType::DateTime, Storage::Integer(unit));
+        let schema = Schema::new([table]).unwrap();
+        let translator = Translator::new(&schema, &policy).unwrap();
+        for (value, valid) in
+            [(low, true), (high, true), (low - 1, false), (high + 1, false), (i64::MIN, false), (i64::MAX, false)]
+        {
+            db.execute(&format!("DELETE FROM {CALLS}; INSERT INTO {CALLS} (ts) VALUES ({value})"));
+            let expected = valid.then(|| vec![format!("{}us", value * unit.micros())]);
+            let case = format!("{value} {unit:?}");
+            assert_eq!(db.postgres(&translator.compile("C", Dialect::Postgres).unwrap()).ok(), expected, "{case}");
+            assert_eq!(db.mysql(&translator.compile("C", Dialect::MySql).unwrap()).ok(), expected, "{case}");
+            assert_eq!(db.sqlite(&translator.compile("C", Dialect::Sqlite).unwrap()).ok(), expected, "{case}");
+        }
+    }
+    db.execute(&format!("DELETE FROM {CALLS}; INSERT INTO {CALLS} (d) VALUES (9223372036854775807)"));
+    for query in ["C | project d", "C | where d + 1s > 1s", "C | summarize max(d)", "C | distinct d"] {
+        assert!(db.postgres(&translator.compile(query, Dialect::Postgres).unwrap()).is_err(), "postgres: {query}");
+        assert!(db.mysql(&translator.compile(query, Dialect::MySql).unwrap()).is_err(), "mysql: {query}");
+        assert!(db.sqlite(&translator.compile(query, Dialect::Sqlite).unwrap()).is_err(), "sqlite: {query}");
+    }
+}
+
+#[test]
+fn sqlite_rejects_stored_values_that_are_not_integers() {
+    for (ty, expected) in [(ScalarType::DateTime, "1970-01-01T00:00:00.005000Z"), (ScalarType::Timespan, "5000")] {
+        let table = Table::new("D").stored_column("x", ty, Storage::Integer(TimeUnit::Milliseconds));
+        let schema = Schema::new([table]).unwrap();
+        let policy = AccessPolicy::new().allow_all_rows("D");
+        let compiled = Translator::new(&schema, &policy).unwrap().compile("D", Dialect::Sqlite).unwrap();
+        let read = |value: &str| -> Result<String, String> {
+            let db = rusqlite::Connection::open_in_memory().unwrap();
+            db.execute_batch(&format!("CREATE TABLE D (x); INSERT INTO D VALUES ({value})")).unwrap();
+            db.query_row(&format!("SELECT CAST(x AS TEXT) FROM ({})", compiled.sql), [], |row| row.get(0))
+                .map_err(|e| e.to_string())
+        };
+        assert_eq!(read("5"), Ok(expected.to_owned()));
+        for value in ["1.5", "5.0", "'abc'", "'5'", "x'35'", "'2024-01-01'"] {
+            assert!(read(value).is_err(), "{ty} {value}: {:?}", read(value));
+        }
+    }
+}
+
+/// Comparisons with a constant use the stored integer, so the constant is rounded to its unit.
+#[test]
+fn stored_comparisons_at_boundaries() {
+    // The rows 1, 2, 3, and 5 hold 2024-01-01, one millisecond later, -1 ms, and one hour later.
+    let whole = [(">", "2 5"), (">=", "1 2 5"), ("<", "3"), ("<=", "1 3"), ("==", "1"), ("!=", "2 3 4 5")];
+    let between = [(">", "2 5"), (">=", "2 5"), ("<", "1 3"), ("<=", "1 3"), ("==", ""), ("!=", "1 2 3 4 5")];
+    let next = [(">", "5"), (">=", "2 5"), ("<", "1 3"), ("<=", "1 2 3"), ("==", "2"), ("!=", "1 3 4 5")];
+    let before_1970 = [(">", "1 2 5"), (">=", "1 2 5"), ("<", "3"), ("<=", "3"), ("==", ""), ("!=", "1 2 3 4 5")];
+    let minus_one = [(">", "1 2 5"), (">=", "1 2 3 5"), ("<", ""), ("<=", "3"), ("==", "3"), ("!=", "1 2 4 5")];
+    // The rows of `d` hold 1500 ms, 1 ms, -1 ms, null, and 0.
+    let one_ms = [(">", "1"), (">=", "1 2"), ("<", "3 5"), ("<=", "2 3 5"), ("==", "2"), ("!=", "1 3 4 5")];
+    let part_ms = [(">", "1"), (">=", "1"), ("<", "2 3 5"), ("<=", "2 3 5"), ("==", ""), ("!=", "1 2 3 4 5")];
+    let minus_part = [(">", "1 2 5"), (">=", "1 2 5"), ("<", "3"), ("<=", "3"), ("==", ""), ("!=", "1 2 3 4 5")];
+    let tables = [
+        ("ts", "datetime(2024-01-01)", whole),
+        ("ts", "datetime(2024-01-01 00:00:00.0005)", between),
+        ("ts", "datetime(2024-01-01 00:00:00.001)", next),
+        ("ts", "datetime(1969-12-31 23:59:59.9995)", before_1970),
+        ("ts", "datetime(1969-12-31 23:59:59.999)", minus_one),
+        // The database rounds these, because they are not literals.
+        ("ts", "(datetime(2024-01-01) + 0ms)", whole),
+        ("ts", "(datetime(2024-01-01) + 0.5ms)", between),
+        ("ts", "(datetime(2024-01-01) + 1ms)", next),
+        ("ts", "(datetime(1970-01-01) - 0.5ms)", before_1970),
+        ("ts", "(datetime(1970-01-01) - 1ms)", minus_one),
+        // The rows of `started` hold 2024-01-01, 2038-01-19, -1 s, null, and 1970-01-01.
+        ("started", "datetime(1969-12-31 23:59:59.5)", before_1970),
+        ("started", "datetime(1969-12-31 23:59:59)", minus_one),
+        ("d", "1ms", one_ms),
+        ("d", "1.5ms", part_ms),
+        ("d", "timespan(-0.5ms)", minus_part),
+        ("d", "timespan(-1ms)", minus_one),
+    ];
+    let mut cases = Vec::new();
+    for (column, constant, results) in tables {
+        for (op, ids) in results {
+            let flipped = match op {
+                "<" => ">",
+                "<=" => ">=",
+                ">" => "<",
+                ">=" => "<=",
+                other => other,
+            };
+            cases.push((format!("{column} {op} {constant}"), ids));
+            cases.push((format!("{constant} {flipped} {column}"), ids));
+            // The same comparison without the stored integer.
+            cases.push((format!("{column} + 0s {op} {constant}"), ids));
+        }
+    }
+    for (condition, ids) in [
+        ("ts between (datetime(2024-01-01) .. datetime(2024-01-01 00:00:00.0005))", "1"),
+        ("ts between (datetime(2024-01-01 00:00:00.0005) .. datetime(2024-01-01 00:00:00.001))", "2"),
+        ("ts between (datetime(2024-01-01 00:00:00.0005) .. datetime(2024-01-01 00:00:00.0009))", ""),
+        ("ts !between (datetime(2024-01-01) .. datetime(2024-01-01 00:00:00.001))", "3 5"),
+        ("ts between (datetime(2024-01-01) .. 1h)", "1 2 5"),
+        ("ts between (datetime(2024-01-01) .. ts)", "1 2 5"),
+        ("ts between (ago(36500d) .. now())", "1 2 3 5"),
+        ("d between (0.5ms .. 1.5ms)", "2"),
+        ("d between (timespan(-1.5ms) .. 0s)", "3 5"),
+        ("ts > ago(36500d)", "1 2 3 5"),
+        ("ts >= now()", ""),
+        ("not(ts == datetime(2024-01-01))", "2 3 4 5"),
+        ("not(ts > datetime(2024-01-01))", "1 3"),
+        ("ts > started", "3 5"),
+        ("us >= 0.002ms", "1 5"),
+    ] {
+        cases.push((condition.to_owned(), ids));
+    }
+    let cases: Vec<_> = cases
+        .iter()
+        .map(|(c, ids)| (format!("C | where {c} | project id | sort by id asc"), ids.replace(' ', "; ")))
+        .collect();
+    expect_calls(&cases.iter().map(|(q, e)| (q.as_str(), e.as_str())).collect::<Vec<_>>());
+    expect_calls(&[
+        // A rename keeps the stored integer, and an aggregation drops it.
+        ("C | project id, x = ts | where x > datetime(2024-01-01) | sort by x | project id", "5; 2"),
+        ("C | extend ts = ts + 1h | where ts > datetime(2024-01-01 01:00) | project id | sort by id asc", "2; 5"),
+        ("C | summarize by ts | where ts > datetime(2024-01-01) | sort by ts asc | count", "2"),
+        ("C | distinct ts, d | where d < 1ms | sort by ts | project d", "0; -1000"),
+        ("C | summarize a = countif(ts > datetime(2024-01-01)), b = max(ts) > datetime(2024-01-01)", "2 true"),
+    ]);
+}
+
 /// Every query in the core's exact-output test must also run.
 #[test]
 fn golden_queries_run() {
-    let schema = Schema::new([Table::new("Events")
+    let events = Table::new("Events")
         .source([TABLE])
         .column("tenant", ScalarType::Long)
         .column("id", ScalarType::Long)
         .column("name", ScalarType::String)
         .column("ts", ScalarType::DateTime)
         .column("v", ScalarType::Real)
-        .column("ok", ScalarType::Bool)])
-    .unwrap();
-    let policy =
-        AccessPolicy::new().allow_rows("Events", RowFilter::equals("tenant", 1)).hide_column("Events", "tenant");
+        .column("ok", ScalarType::Bool);
+    let schema = Schema::new([events, calls_table("Calls")]).unwrap();
+    let policy = AccessPolicy::new()
+        .allow_rows("Events", RowFilter::equals("tenant", 1))
+        .hide_column("Events", "tenant")
+        .allow_all_rows("Calls");
     let translator = Translator::new(&schema, &policy).unwrap().max_rows(1000);
     let mut db = connect();
     for query in include_str!("../../kaycue-core/tests/queries.kql").lines() {
@@ -536,6 +810,36 @@ fn sqlite_reads_iso_dates_and_rejects_others() {
     }
 }
 
+/// Describes how SQLite would run a query.
+fn sqlite_plan(db: &rusqlite::Connection, compiled: &CompiledQuery) -> String {
+    let mut statement = db.prepare(&format!("EXPLAIN QUERY PLAN {}", compiled.sql)).unwrap();
+    let mut rows = statement.raw_query();
+    let mut plan = String::new();
+    while let Some(row) = rows.next().unwrap() {
+        plan.push_str(&row.get::<_, String>(3).unwrap());
+        plan.push('\n');
+    }
+    plan
+}
+
+#[test]
+fn sqlite_uses_index_on_stored_datetime() {
+    let schema = Schema::new([calls_table("C")]).unwrap();
+    let policy = AccessPolicy::new().allow_all_rows("C");
+    let translator = Translator::new(&schema, &policy).unwrap();
+    let db = rusqlite::Connection::open_in_memory().unwrap();
+    db.execute_batch(&format!("CREATE TABLE {CALLS} {CALLS_COLUMNS}; CREATE INDEX c_ts ON {CALLS} (ts)")).unwrap();
+    for (query, expected) in [
+        ("C | where ts > ago(1h) | take 5", "USING INDEX c_ts (ts>?)"),
+        ("C | where ts between (ago(2h) .. ago(1h)) | count", "INDEX c_ts (ts>? AND ts<?)"),
+        ("C | where ts == datetime(2024-01-01)", "USING INDEX c_ts (ts=?)"),
+        ("C | top 5 by ts", "USING INDEX c_ts"),
+    ] {
+        let plan = sqlite_plan(&db, &translator.compile(query, Dialect::Sqlite).unwrap());
+        assert!(plan.contains(expected) && !plan.contains("TEMP B-TREE"), "{query}\n{plan}");
+    }
+}
+
 #[test]
 fn sqlite_can_use_indexes() {
     let schema =
@@ -545,11 +849,6 @@ fn sqlite_can_use_indexes() {
     db.execute_batch("CREATE TABLE I (id INTEGER, name TEXT); CREATE INDEX by_both ON I (id, name)").unwrap();
     let query = "I | extend x = id + 1 | where name == 'a' | where x > 1 | take 5";
     let compiled = Translator::new(&schema, &policy).unwrap().compile(query, Dialect::Sqlite).unwrap();
-    let mut statement = db.prepare(&format!("EXPLAIN QUERY PLAN {}", compiled.sql)).unwrap();
-    let mut rows = statement.raw_query();
-    let mut plan = String::new();
-    while let Some(row) = rows.next().unwrap() {
-        plan.push_str(&row.get::<_, String>(3).unwrap());
-    }
+    let plan = sqlite_plan(&db, &compiled);
     assert!(plan.contains("(id=? AND name=?)"), "{plan}");
 }

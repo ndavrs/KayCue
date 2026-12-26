@@ -129,6 +129,18 @@ Treat these rules as one layer of protection. A user may learn something about h
 | `REAL` | any numeric type | any numeric type | `REAL`, `NUMERIC` |
 | `STRING` | `text`, `varchar`, `char` | any text type | `TEXT` |
 | `DATETIME` | `timestamptz`, or `timestamp` holding UTC | `TIMESTAMP`, or `DATETIME` holding UTC | `TEXT` holding ISO 8601 dates |
+| `DATETIME` with a unit | any signed integer type | the same | the same |
+| `TIMESPAN`, always with a unit | any signed integer type | the same | the same |
+
+If the database stores a `DATETIME` or `TIMESPAN` as an integer, declare its unit, which is `SECONDS`, `MILLISECONDS`, or `MICROSECONDS`. For a `DATETIME`, the number counts from 1970-01-01 UTC, like a Unix timestamp:
+
+```java
+new Table()
+    .column("created_at", ColumnType.DATETIME, TimeUnit.MILLISECONDS)
+    .column("duration", ColumnType.TIMESPAN, TimeUnit.SECONDS)
+```
+
+Users then write queries such as `where created_at > ago(1h) and duration > 30s`. The results do not show the unit: a `DATETIME` looks like any other, and a `TIMESPAN` is always a whole number of microseconds.
 
 SQLite has no datetime type. The [Node.js README](https://github.com/ndavrs/KayCue/blob/main/packages/node/README.md#choose-column-types) describes the text that KayCue reads as a datetime, and which comparisons cannot use an index.
 

@@ -121,10 +121,23 @@ Treat these rules as one layer of protection. A user may learn something about h
 | `Real` | any numeric type | any numeric type | `REAL`, `NUMERIC` |
 | `String` | `text`, `varchar`, `char` | any text type | `TEXT` |
 | `DateTime` | `timestamptz`, or `timestamp` holding UTC | `TIMESTAMP`, or `DATETIME` holding UTC | `TEXT` holding ISO 8601 dates |
+| `DateTime` with a unit | any signed integer type | the same | the same |
+| `Timespan`, always with a unit | any signed integer type | the same | the same |
 
-SQLite has no datetime type. KayCue reads text such as `2024-01-31`, `2024-01-31 10:30:00`, and `2024-01-31T10:30:00.5+05:30`, and treats it as UTC if it has no offset. Numbers, such as Unix timestamps, are not supported. If a query reads one, SQLite reports an "integer overflow" error, because it has no other way to report a bad value.
+If the database stores a `DateTime` or `Timespan` as an integer, declare its unit, which is `Seconds`, `Milliseconds`, or `Microseconds`. For a `DateTime`, the number counts from 1970-01-01 UTC, like a Unix timestamp:
 
-Some comparisons cannot use an index: `String` and `Real` columns on MySQL, and `DateTime` and `Real` columns on SQLite. For large tables, use a `Long` column in `Where`.
+```go
+Columns: []kaycue.Column{
+	{Name: "created_at", Type: kaycue.DateTime, Unit: kaycue.Milliseconds},
+	{Name: "duration", Type: kaycue.Timespan, Unit: kaycue.Seconds},
+}
+```
+
+Users then write queries such as `where created_at > ago(1h) and duration > 30s`. The results do not show the unit: a `DateTime` looks like any other, and a `Timespan` is always a whole number of microseconds.
+
+SQLite has no datetime type. KayCue reads text such as `2024-01-31`, `2024-01-31 10:30:00`, and `2024-01-31T10:30:00.5+05:30`, and treats it as UTC if it has no offset. Numbers, such as Unix timestamps, need a unit. If a query reads one without it, SQLite reports an "integer overflow" error, because it has no other way to report a bad value.
+
+Some comparisons cannot use an index: `String` and `Real` columns on MySQL, and `Real` columns and `DateTime` columns without a unit on SQLite. For large tables, use a `Long` column, or a `DateTime` with a unit, in `Where`.
 
 ### Read the results
 

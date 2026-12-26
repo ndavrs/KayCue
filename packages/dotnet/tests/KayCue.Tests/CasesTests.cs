@@ -14,7 +14,9 @@ public class CasesTests
     private static readonly KayCueTranslator Shared = new(ToSchema(File.GetProperty("tables")));
 
     public static TheoryData<string> Names() =>
-        [.. File.GetProperty("cases").EnumerateArray().Select(c => c.GetProperty("name").GetString()!)];
+        // A ColumnDefinition has only the options that exist, so it cannot express this mistake.
+        [.. File.GetProperty("cases").EnumerateArray().Select(c => c.GetProperty("name").GetString()!)
+            .Where(name => name != "rejects an unknown column option")];
 
     [Theory]
     [MemberData(nameof(Names))]
@@ -116,7 +118,10 @@ public class CasesTests
         tables.EnumerateArray().ToDictionary(
             t => t.GetProperty("name").GetString()!,
             t => new TableDefinition(
-                t.GetProperty("columns").EnumerateArray().Select(c => (c[0].GetString()!, ToEnum<ColumnType>(c[1].GetString()!))),
+                t.GetProperty("columns").EnumerateArray().Select(c => new ColumnDefinition(
+                    c[0].GetString()!,
+                    ToEnum<ColumnType>(c[1].GetString()!),
+                    c.GetArrayLength() == 3 ? ToEnum<TimeUnit>(c[2].GetProperty("unit").GetString()!) : null)),
                 t.GetProperty("source").EnumerateArray().Select(p => p.GetString()!)));
 
     /// <summary>A name that the enum does not have becomes an undefined member, which is this mistake in C#.</summary>

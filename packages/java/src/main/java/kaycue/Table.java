@@ -27,14 +27,34 @@ public final class Table {
 
     /** Adds a column. The name must match the database exactly. */
     public synchronized Table column(String name, ColumnType type) {
+        columns.add(wireColumn(name, type));
+        return this;
+    }
+
+    /**
+     * Adds a {@code DATETIME} or {@code TIMESPAN} column that the database stores as an integer number of units. For a
+     * {@code DATETIME}, the number counts from 1970-01-01 UTC. The name must match the database exactly.
+     */
+    public synchronized Table column(String name, ColumnType type, TimeUnit unit) {
+        JsonArray column = wireColumn(name, type);
+        if (unit == null) {
+            throw new KayCueConfigException("The unit of the column '" + name + "' is null.");
+        }
+        JsonObject options = new JsonObject();
+        options.addProperty("unit", unit.wireName);
+        column.add(options);
+        columns.add(column);
+        return this;
+    }
+
+    private static JsonArray wireColumn(String name, ColumnType type) {
         if (type == null) {
             throw new KayCueConfigException("The column '" + name + "' has no type.");
         }
         JsonArray column = new JsonArray();
         column.add(Wire.string(name, "A column name"));
         column.add(type.wireName);
-        columns.add(column);
-        return this;
+        return column;
     }
 
     synchronized JsonObject toWire(String name) {

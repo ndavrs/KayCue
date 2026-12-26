@@ -10,7 +10,11 @@ class CasesTest < Minitest::Test
   FILE = JSON.parse(File.read(File.expand_path("../../../crates/kaycue-wasm/cases.json", __dir__), encoding: "UTF-8"))
 
   def self.schema(tables)
-    KayCue::Schema.new(tables: tables.to_h { |t| [t["name"], { source: t["source"], columns: t["columns"].to_h }] })
+    KayCue::Schema.new(tables: tables.to_h { |t| [t["name"], { source: t["source"], columns: columns(t["columns"]) }] })
+  end
+
+  def self.columns(columns)
+    columns.to_h { |name, type, options| [name, options ? { "type" => type, **options } : type] }
   end
 
   SHARED = schema(FILE["tables"])
@@ -79,8 +83,10 @@ class CasesTest < Minitest::Test
     define_method("test_#{name}") do
       if response["configError"]
         error = assert_raises(KayCue::ConfigError) { send_request(request) }
-        # An empty 'where' is rejected before it reaches the core.
-        assert_equal response["configError"], error.message unless error.message.include?("needs either 'where'")
+        # An empty 'where' and an unknown option are rejected before they reach the core.
+        unless error.message.match?(/needs either 'where'|has the unknown option/)
+          assert_equal response["configError"], error.message
+        end
       elsif request["method"] == "compile" && response["diagnostics"]
         error = assert_raises(KayCue::KqlError) { send_request(request) }
         assert_equal response, diagnostics(error.diagnostics, request["query"])

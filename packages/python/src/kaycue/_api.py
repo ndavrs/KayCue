@@ -8,12 +8,23 @@ from ._text import Positions, replace_surrogates, to_utf16
 
 Dialect: TypeAlias = Literal["postgres", "mysql", "sqlite"]
 ColumnType: TypeAlias = Literal["bool", "long", "real", "string", "datetime"]
+TimeUnit: TypeAlias = Literal["seconds", "milliseconds", "microseconds"]
+"""The unit of a datetime or timespan that the database stores as an integer."""
 FilterValue: TypeAlias = bool | int | float | str
 
 
+class StoredColumn(TypedDict):
+    """A datetime or timespan that the database stores as an integer number of units."""
+
+    type: Literal["datetime", "timespan"]
+    unit: TimeUnit
+    """For a datetime, the number counts from 1970-01-01 UTC."""
+
+
 class _TableColumns(TypedDict):
-    columns: Mapping[str, ColumnType]
-    """The columns and their types. The names must match the database exactly."""
+    columns: Mapping[str, ColumnType | StoredColumn]
+    """The columns and their types. The names must match the database exactly. A timespan always
+    needs a unit, such as `{"type": "timespan", "unit": "milliseconds"}`."""
 
 
 class TableDefinition(_TableColumns, total=False):
@@ -67,6 +78,7 @@ class Diagnostic:
 class Column:
     name: str
     type: Literal[ColumnType, "timespan"]
+    """A `timespan` is a whole number of microseconds."""
 
 
 @dataclass(frozen=True)

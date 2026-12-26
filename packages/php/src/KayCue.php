@@ -10,7 +10,7 @@ use KayCue\Internal\Wire;
 /**
  * Holds the schema. Create one when the application starts, and reuse it.
  *
- * @phpstan-type TableDefinition array{source?: string|list<string>, columns: array<array-key, string>}
+ * @phpstan-type TableDefinition array{source?: string|list<string>, columns: array<array-key, string|array{type: string, unit?: string}>}
  * @phpstan-type FilterValue bool|int|float|string
  * @phpstan-type AccessRule array{where: non-empty-array<array-key, FilterValue|list<FilterValue>>, hide?: list<string>}|array{allRows: true, hide?: list<string>}
  */
@@ -22,6 +22,9 @@ final readonly class KayCue
      * @param array<array-key, TableDefinition> $tables The tables by their KQL names. `source` is the name in
      *     the database, such as `['public', 'events']`, and the default is the KQL name. `columns` contains the type
      *     of each column: `bool`, `long`, `real`, `string`, or `datetime`. The names must match the database exactly.
+     *     A `datetime` or `timespan` that the database stores as an integer needs an array with its unit, such as
+     *     `['type' => 'datetime', 'unit' => 'milliseconds']`. The units are `seconds`, `milliseconds`, and
+     *     `microseconds`. For a `datetime`, the number counts from 1970-01-01 UTC.
      * @param string|null $library The path of the Wasmtime library, if `kaycue-install` did not install it.
      *     Its major version must be 48.
      * @param string|null $cacheDir A directory for compiled machine code, which makes the start much faster. Anyone

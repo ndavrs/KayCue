@@ -10,9 +10,9 @@ mod sqlite;
 
 use std::collections::BTreeSet;
 
-use crate::datetime::format_datetime;
+use crate::datetime::{format_datetime, MAX_DATETIME, MICROS_PER_SECOND, MIN_DATETIME};
 use crate::plan::*;
-use crate::types::{ScalarType, Value};
+use crate::types::{ScalarType, TimeUnit, Value};
 
 /// A database that KayCue can generate queries for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -160,7 +160,7 @@ impl Writer {
                 }
                 self.unchecked.clear();
                 for (id, aggregate) in aggregates {
-                    if let Aggregate::Sum(e) = aggregate {
+                    if let Aggregate::Sum(e) | Aggregate::AvgTimespan(e) = aggregate {
                         self.note_overflow(*id, e);
                     }
                 }
@@ -271,20 +271,30 @@ impl Writer {
     fn aggregate(&mut self, aggregate: &Aggregate) -> String {
         match aggregate {
             Aggregate::Count => "COUNT(*)".into(),
+            Aggregate::AvgTimespan(e) => {
+                let (sum, count) = (self.sum(e), self.value(e));
+                let divide = if self.dialect == Dialect::MySql { "DIV" } else { "/" };
+                format!("({sum} {divide} NULLIF(COUNT({count}), 0))")
+            }
+            Aggregate::Sum(e) => self.sum(e),
             Aggregate::CountIf(e) => format!("COUNT(CASE WHEN {} THEN 1 END)", self.truth(e)),
             Aggregate::CountDistinct(e) => format!("COUNT(DISTINCT {})", self.checked(e)),
             Aggregate::Avg(e) => format!("AVG({})", self.value(e)),
             Aggregate::Min(e) => format!("MIN({})", self.checked(e)),
             Aggregate::Max(e) => format!("MAX({})", self.checked(e)),
-            Aggregate::Sum(e) if e.ty == ScalarType::Real => format!(
-                "COALESCE(SUM({}), 0{})",
-                self.value(e),
-                if self.dialect == Dialect::Sqlite { ".0" } else { "" }
-            ),
-            Aggregate::Sum(e) if self.is_postgres() => format!("CAST(COALESCE(SUM({}), 0) AS bigint)", self.value(e)),
+        }
+    }
+
+    fn sum(&mut self, e: &Expr) -> String {
+        if e.ty == ScalarType::Real {
+            let zero = if self.dialect == Dialect::Sqlite { "0.0" } else { "0" };
+            return format!("COALESCE(SUM({}), {zero})", self.value(e));
+        }
+        match self.dialect {
+            Dialect::Postgres => format!("CAST(COALESCE(SUM({}), 0) AS bigint)", self.value(e)),
             // SQLite reports an error itself if an integer sum overflows.
-            Aggregate::Sum(e) if self.dialect == Dialect::Sqlite => format!("COALESCE(SUM({}), 0)", self.value(e)),
-            Aggregate::Sum(e) => {
+            Dialect::Sqlite => format!("COALESCE(SUM({}), 0)", self.value(e)),
+            Dialect::MySql => {
                 // A MySQL cast silently clamps a sum that is too large. Adding the limit again
                 // in that case makes MySQL report an overflow instead.
                 let mut sum = || format!("SUM({})", self.value(e));
@@ -507,6 +517,8 @@ impl Writer {
             ExprKind::ToReal(inner) => {
                 format!("CAST({} AS {})", self.value(inner), if postgres { "double precision" } else { "DOUBLE" })
             }
+            ExprKind::FromUnits { value, unit } => self.stored_time(value, *unit, e.ty),
+            ExprKind::ToUnits { value, unit, round_up } => self.time_units(value, *unit, *round_up),
             ExprKind::Arith { op: ArithOp::Mod, left, right } => {
                 let (l, a, b, c) = (self.operand(left), self.divisor(right), self.divisor(right), self.divisor(right));
                 format!("((({l} % {a}) + ABS({b})) % ABS({c}))")
@@ -551,6 +563,66 @@ impl Writer {
         }
     }
 
+    fn stored_time(&mut self, value: &Expr, unit: TimeUnit, ty: ScalarType) -> String {
+        let micros = unit.micros();
+        if ty == ScalarType::Timespan {
+            let value = self.operand(value);
+            return if micros == 1 { value } else { format!("({value} * {micros})") };
+        }
+        let postgres = self.is_postgres();
+        let mut in_range = || {
+            let (low, high) = datetime_range(unit);
+            let (test, then, otherwise) = (self.operand(value), self.operand(value), self.operand(value));
+            // Outside the range, the multiplication makes the database report an overflow.
+            format!(
+                "(CASE WHEN {test} BETWEEN {low} AND {high} THEN {then} ELSE {otherwise} * 9223372036854775807 END)"
+            )
+        };
+        if !postgres {
+            let value = in_range();
+            let value = if micros == 1 { value } else { format!("{value} * {micros}") };
+            return format!("TIMESTAMPADD(MICROSECOND, {value}, CAST('1970-01-01 00:00:00' AS DATETIME(6)))");
+        }
+        let epoch = "TIMESTAMPTZ '1970-01-01 00:00:00+00'";
+        let per_second = MICROS_PER_SECOND / micros;
+        if per_second == 1 {
+            return format!("({epoch} + {} * INTERVAL '1 second')", in_range());
+        }
+        // Postgres multiplies an interval by a floating-point number. Splitting off the whole
+        // seconds keeps both numbers small enough to be exact.
+        let (whole, rest) = (in_range(), in_range());
+        let name = if unit == TimeUnit::Milliseconds { "millisecond" } else { "microsecond" };
+        format!(
+            "({epoch} + ({whole} / {per_second}) * INTERVAL '1 second' + ({rest} % {per_second}) * INTERVAL '1 {name}')"
+        )
+    }
+
+    fn time_units(&mut self, value: &Expr, unit: TimeUnit, round_up: bool) -> String {
+        let micros = unit.micros();
+        let mut since_1970 = || {
+            let value = self.checked(value);
+            let count = match self.dialect {
+                Dialect::Postgres => format!("CAST(EXTRACT(EPOCH FROM {value}) * 1000000 AS bigint)"),
+                Dialect::MySql => {
+                    format!("TIMESTAMPDIFF(MICROSECOND, CAST('1970-01-01 00:00:00' AS DATETIME(6)), {value})")
+                }
+                Dialect::Sqlite => value,
+            };
+            if round_up && micros > 1 {
+                format!("({count} + {})", micros - 1)
+            } else {
+                count
+            }
+        };
+        if micros == 1 {
+            return since_1970();
+        }
+        // Division truncates toward zero, so the remainder is removed first.
+        let (count, again) = (since_1970(), since_1970());
+        let divide = if self.dialect == Dialect::MySql { "DIV" } else { "/" };
+        format!("(({count} - ((({again} % {micros}) + {micros}) % {micros})) {divide} {micros})")
+    }
+
     fn bin(&mut self, value: &Expr, size: &Expr) -> String {
         match (value.ty, self.is_postgres()) {
             (ScalarType::DateTime, true) => {
@@ -572,6 +644,12 @@ impl Writer {
             }
         }
     }
+}
+
+/// The first and last number of units that is a supported datetime.
+fn datetime_range(unit: TimeUnit) -> (i64, i64) {
+    // The first one is a whole number of every unit.
+    (MIN_DATETIME / unit.micros(), MAX_DATETIME.div_euclid(unit.micros()))
 }
 
 /// Makes MySQL compare text exactly, whatever the character set and collation of the value.

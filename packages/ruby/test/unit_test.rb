@@ -212,10 +212,25 @@ class UnitTest < Minitest::Test
       { T: { columns: { a: :long }, source: [] } }, { T: { columns: { a: :long }, source: [1] } },
       { T: { columns: { a: :long } }, "T" => { columns: { a: :long } } }, { nil => { columns: { a: :long } } },
       { T: Hash.new({ a: :long }) },
+      *[
+        %i[datetime seconds], {}, { unit: :seconds }, { type: :datetime, units: :seconds }, { type: :datetime, unit: nil },
+        { type: :datetime, unit: 1000 }, { type: :datetime, unit: :s }, { type: :timespan },
+      ].map { |column| { T: { columns: { a: column } } } },
     ].each do |tables|
       assert_raises(KayCue::ConfigError, tables.inspect) { KayCue::Schema.new(tables:) }
     end
     assert_raises(ArgumentError) { KayCue::Schema.new }
+  end
+
+  def test_reads_datetimes_and_timespans_that_are_stored_as_integers
+    ts = { type: :datetime, unit: :milliseconds }
+    columns = { id: { type: :long }, ts:, "d" => { "type" => "timespan", "unit" => "seconds" } }
+    calls = KayCue::Schema.new(tables: { Calls: { columns: } })
+    ts[:unit] = :seconds
+    query = calls.for_user(tables: { Calls: { all_rows: true } })
+                 .compile("Calls | where ts > datetime(2024-01-01) and d > 1m", "sqlite")
+    assert_equal [1_704_067_200_000, 60], query.params
+    assert_equal %w[long datetime timespan], query.columns.map(&:type)
   end
 
   def test_rejects_arguments_of_the_wrong_type

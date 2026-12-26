@@ -252,9 +252,30 @@ public class UnitTests
         Rejects(() => Create(new([("a", default)])));
         Rejects(() => Create(new([("a", (ColumnType)99)])));
         Rejects(() => Create(new([("a", ColumnType.TimeSpan)])));
+        Rejects(() => Create(new([("a", ColumnType.Long, TimeUnit.Seconds)])));
+        Rejects(() => Create(new([("a", ColumnType.DateTime, default(TimeUnit))])));
+        Rejects(() => Create(new([("a", ColumnType.DateTime, (TimeUnit)99)])));
+        Rejects(() => new TableDefinition([default(ColumnDefinition)]));
+        Rejects(() => new TableDefinition((IEnumerable<ColumnDefinition>)null!));
         Rejects(() => Create(new([("a", ColumnType.Long), ("a", ColumnType.Long)])));
         Rejects(() => Create(new([("a", ColumnType.Long)], source: [])));
         Rejects(() => new TableDefinition([("a", ColumnType.Long)], source: [null!]));
+    }
+
+    [Fact]
+    public void ReadsDatetimesAndTimespansThatAreStoredAsIntegers()
+    {
+        var calls = new KayCueTranslator(new Dictionary<string, TableDefinition>
+        {
+            ["Calls"] = new([
+                ("id", ColumnType.Long), ("ts", ColumnType.DateTime, TimeUnit.Milliseconds),
+                ("d", ColumnType.TimeSpan, TimeUnit.Seconds),
+            ]),
+        });
+        var query = calls.ForUser(new Dictionary<string, AccessRule> { ["Calls"] = AccessRule.AllRows() })
+            .Compile("Calls | where ts > datetime(2024-01-01) and d > 1m", Dialect.Sqlite);
+        Assert.Equal<object>([1704067200000L, 60L], query.Params);
+        Assert.Equal([ColumnType.Long, ColumnType.DateTime, ColumnType.TimeSpan], query.Columns.Select(c => c.Type));
     }
 
     [Fact]
