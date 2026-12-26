@@ -98,18 +98,24 @@ def _table(name: str, value: object) -> dict[str, Any]:
 
 
 def _column(name: str, value: object, table: str) -> list[Any]:
-    """A column is the name of its type, or a dict that can also have a unit and a source."""
+    """A column is the name of its type, or a dict that can also have a unit, a source, and
+    known paths.
+    """
     if isinstance(value, str):
         return [name, value]
     what = f"{table}: The column '{name}'"
     if not isinstance(value, Mapping):
         raise KayCueConfigError(f"{what} must be a str or a dict, but it is a value of type {type(value).__name__}.")
-    column = _options(value, ["type", "unit", "source"], what)
+    column = _options(value, ["type", "unit", "source", "paths"], what)
     kind = column.pop("type", None)
     if not isinstance(kind, str):
         raise KayCueConfigError(f"{what} needs a 'type', which must be a str.")
+    if "paths" in column:
+        paths = _mapping(column["paths"], f"{what}: 'paths'")
+        _names(list(paths.values()), f"{what}: The types of 'paths'")
+        column["paths"] = [[path, path_type] for path, path_type in paths.items()]
     for option, content in column.items():
-        if not isinstance(content, str):
+        if option != "paths" and not isinstance(content, str):
             raise KayCueConfigError(f"{what}: '{option}' must be a str.")
     return [name, kind, column] if column else [name, kind]
 

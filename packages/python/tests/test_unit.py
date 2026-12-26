@@ -14,7 +14,7 @@ from typing import Any
 
 import pytest
 
-from kaycue import Column, KayCue, KayCueConfigError, KqlError, Span, StoredColumn, from_utf16, to_utf16
+from kaycue import Column, DynamicColumn, KayCue, KayCueConfigError, KqlError, Span, StoredColumn, from_utf16, to_utf16
 
 kaycue = KayCue(
     tables={
@@ -281,6 +281,13 @@ def test_row_filters_accept_lists_and_common_mappings() -> None:
         {"T": {"columns": {"a": {"type": "long", "source": None}}}},
         {"T": {"columns": {"a": {"type": "long", "source": ["b"]}}}},
         {"T": {"columns": {"a": {"type": "long", "source": ""}}}},
+        {"T": {"columns": {"a": {"type": "dynamic", "paths": None}}}},
+        {"T": {"columns": {"a": {"type": "dynamic", "paths": [["b", "long"]]}}}},
+        {"T": {"columns": {"a": {"type": "dynamic", "paths": {"b": None}}}}},
+        {"T": {"columns": {"a": {"type": "dynamic", "paths": {1: "long"}}}}},
+        {"T": {"columns": {"a": {"type": "dynamic", "paths": {"b": "int"}}}}},
+        {"T": {"columns": {"a": {"type": "dynamic", "paths": {"b c": "long"}}}}},
+        {"T": {"columns": {"a": {"type": "long", "paths": {"b": "long"}}}}},
         {"T": {"columns": {"a": {"type": "long", "source": "b"}, "b": "long"}}},
         {"T": {"columns": {"a": "long"}, "sorce": "t"}},
         {"T": {"columns": {"a": "long"}, "source": [1]}},
@@ -304,6 +311,22 @@ def test_reads_datetimes_and_timespans_that_are_stored_as_integers() -> None:
     )
     assert query.params == (1704067200000, 60)
     assert [c.type for c in query.columns] == ["long", "datetime", "timespan"]
+
+
+def test_suggests_the_known_paths_of_a_dynamic_column() -> None:
+    column: DynamicColumn = {
+        "type": "dynamic",
+        "paths": {"command": "string", "exit.code": "long", "['file-path']": "string"},
+    }
+    docs = KayCue(tables={"Docs": {"columns": {"input": column}}}).for_user(tables={"Docs": {"all_rows": True}})
+    items = docs.complete("Docs | where input.", 19).items
+    assert [(i.insert_text, i.detail) for i in items] == [
+        ("command", "string"),
+        ("exit", "dynamic"),
+        ("['file-path']", "string"),
+    ]
+    hover = docs.hover("Docs | where input.exit.code", 25)
+    assert hover is not None and hover.title == "code: long"
 
 
 def test_columns_can_have_another_name_in_the_database() -> None:
