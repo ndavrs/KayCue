@@ -38,27 +38,29 @@ final class Wire
     }
 
     /**
-     * A column is the name of its type, or an array that also has the unit of a stored integer.
+     * A column is the name of its type, or an array that can also have a unit and a source.
      *
-     * @return array{0: string, 1?: array{unit: string}}
+     * @return array{0: string, 1?: non-empty-array<string>}
      */
     private static function column(mixed $column, string $what): array
     {
         if (is_string($column)) {
             return [$column];
         }
-        $column = self::options($column, ['type', 'unit'], $what);
+        $column = self::options($column, ['type', 'unit', 'source'], $what);
         $type = $column['type'] ?? null;
         if (!is_string($type)) {
             throw new ConfigException("{$what} needs a 'type', which must be a string.");
         }
-        if (!array_key_exists('unit', $column)) {
-            return [$type];
+        unset($column['type']);
+        $options = [];
+        foreach ($column as $option => $value) {
+            if (!is_string($value)) {
+                throw new ConfigException("{$what}: '{$option}' must be a string.");
+            }
+            $options[$option] = $value;
         }
-        if (!is_string($column['unit'])) {
-            throw new ConfigException("{$what}: 'unit' must be a string.");
-        }
-        return [$type, ['unit' => $column['unit']]];
+        return $options === [] ? [$type] : [$type, $options];
     }
 
     /** @param array<mixed> $tables */

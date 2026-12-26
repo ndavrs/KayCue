@@ -13,7 +13,18 @@ TimeUnit: TypeAlias = Literal["seconds", "milliseconds", "microseconds"]
 FilterValue: TypeAlias = bool | int | float | str
 
 
-class StoredColumn(TypedDict):
+class _Source(TypedDict, total=False):
+    source: str
+    """The column's name in the database. The default is its KQL name, which access rules always use."""
+
+
+class NativeColumn(_Source):
+    """A column that has the database's own type."""
+
+    type: ColumnType
+
+
+class StoredColumn(_Source):
     """A datetime or timespan that the database stores as an integer number of units."""
 
     type: Literal["datetime", "timespan"]
@@ -22,9 +33,9 @@ class StoredColumn(TypedDict):
 
 
 class _TableColumns(TypedDict):
-    columns: Mapping[str, ColumnType | StoredColumn]
-    """The columns and their types. The names must match the database exactly. A timespan always
-    needs a unit, such as `{"type": "timespan", "unit": "milliseconds"}`."""
+    columns: Mapping[str, ColumnType | NativeColumn | StoredColumn]
+    """The columns and their types. Without a `source`, the name must match the database exactly. A
+    timespan always needs a unit, such as `{"type": "timespan", "unit": "milliseconds"}`."""
 
 
 class TableDefinition(_TableColumns, total=False):

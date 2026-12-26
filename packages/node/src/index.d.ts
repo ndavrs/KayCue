@@ -7,16 +7,18 @@ export type FilterValue = boolean | number | bigint | string;
 /**
  * A column with the database's own type for its KQL type, or a datetime or timespan that the database stores as an
  * integer number of units. For a datetime, the number counts from 1970-01-01 UTC. A timespan always needs a unit.
+ *
+ * `source` is the column's name in the database, if it differs from its KQL name. Access rules use the KQL name.
  */
 export type ColumnDefinition =
   | ColumnType
-  | { type: ColumnType; unit?: never }
-  | { type: "datetime" | "timespan"; unit: TimeUnit };
+  | { type: ColumnType; unit?: never; source?: string }
+  | { type: "datetime" | "timespan"; unit: TimeUnit; source?: string };
 
 export interface TableDefinition {
   /** The name in the database, such as `["public", "events"]`. The default is the table's KQL name. */
   source?: string | string[];
-  /** The columns and their types. The names must match the database exactly. */
+  /** The columns and their types. Without a `source`, the name must match the database exactly. */
   columns: Record<string, ColumnDefinition>;
 }
 

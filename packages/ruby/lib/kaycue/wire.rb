@@ -25,15 +25,15 @@ module KayCue
       end
     end
 
-    # A column is the name of its type, or a hash that also has the unit of a stored integer.
+    # A column is the name of its type, or a hash that can also have a unit and a source.
     def column(name, column, what)
       return [name, name_text(column, what)] unless Hash === column
 
-      column = options(column, %w[type unit], what)
-      type = name_text(column["type"], "#{what}: 'type'")
-      return [name, type] unless column.key?("unit")
+      column = options(column, %w[type unit source], what)
+      type = name_text(column.delete("type"), "#{what}: 'type'")
+      return [name, type] if column.empty?
 
-      [name, type, { unit: name_text(column["unit"], "#{what}: 'unit'") }]
+      [name, type, column.to_h { |option, value| [option, name_text(value, "#{what}: '#{option}'")] }]
     end
 
     def access(tables)

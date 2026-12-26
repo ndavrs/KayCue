@@ -167,6 +167,19 @@ SQLite has no datetime type. KayCue reads text such as `2024-01-31`, `2024-01-31
 
 Some comparisons cannot use an index: `string` and `real` columns on MySQL, and `real` columns and `datetime` columns without a unit on SQLite. For large tables, use a `long` column, or a `datetime` with a unit, in `where`.
 
+### Rename columns
+
+A column can have a different name in KQL than in the database. Give it a `source`, which is its name in the database:
+
+```php
+'columns' => [
+    'level' => ['type' => 'string', 'source' => 'log_severity'],
+    'duration' => ['type' => 'timespan', 'unit' => 'milliseconds', 'source' => 'duration_ms'],
+]
+```
+
+Queries, results, error messages, and access rules use only the KQL name. Two columns of a table cannot have the same source, because hiding one of them would leave its data visible in the other.
+
 ### Read the results
 
 `$query->columns` lists the name and KQL type of each result column. The drivers return some types in their own way:

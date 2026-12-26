@@ -48,7 +48,9 @@ Any request can also return `{"configError": "..."}`. This means that the applic
 ### Fields
 
 - **`tables`** is a list of `{"name", "source", "columns"}`. `source` is the name in the database, as a list of parts. `columns` is a list of `[name, type]` or `[name, type, options]`, in order. The types are `bool`, `long`, `real`, `string`, `datetime`, and `timespan`.
-  - The only option is `{"unit": "milliseconds"}`. It means that the database stores the column as an integer number of units. For a `datetime`, the count starts at 1970-01-01 UTC. The units are `seconds`, `milliseconds`, and `microseconds`. Only `datetime` and `timespan` columns can have a unit, and `timespan` columns must have one.
+  - The options are an object with `unit`, `source`, or both.
+  - `"unit": "milliseconds"` means that the database stores the column as an integer number of units. For a `datetime`, the count starts at 1970-01-01 UTC. The units are `seconds`, `milliseconds`, and `microseconds`. Only `datetime` and `timespan` columns can have a unit, and `timespan` columns must have one.
+  - `"source": "duration_ms"` is the name of the column in the database, if it differs from the KQL name. Access rules and responses use only the KQL name. Two columns of a table cannot have the same source.
 - **`access`** is a list of `{"table", "rows", "hide"}`:
   - `rows` is `"all"`, or `{"where": [...]}` with at least one condition. Every condition must match.
   - A condition is `{"column": "tenant_id", "test": {"equals": value}}`, or uses `{"in": [value, ...]}`. An empty `in` list matches no rows.
@@ -66,7 +68,7 @@ Any request can also return `{"configError": "..."}`. This means that the applic
 1. **Reject every access rule that it does not fully understand.** This includes missing values, null values, and misspelled options. The core rejects incomplete messages, but it cannot see a condition that the wrapper dropped before sending.
 2. **Make "all rows" an explicit choice** in its API. It must never be the result of leaving something out.
 3. **Copy the application's access rules** when it receives them, so that a later change to a list or map has no effect.
-4. **Pass the unit of a column exactly, or reject it.** Never drop it, because the core would then read the integers as dates in the database's own format.
+4. **Pass the options of a column exactly, or reject them.** Never drop one, because the core would then read the wrong column, or read integers as dates in the database's own format.
 5. **Report the two kinds of error separately:** `configError` for the application, and `diagnostics` for the user.
 6. **Pass `cases.json`** through its public API. `packages/node/test/cases.test.js` shows how. Add separate tests for mistakes that are specific to the language.
 7. **Test the common database drivers,** because each one has its own rules for parameters.

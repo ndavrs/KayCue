@@ -305,22 +305,24 @@ func TestFilterValues(t *testing.T) {
 func TestInvalidSchema(t *testing.T) {
 	long := []kaycue.Column{{Name: "a", Type: kaycue.Long}}
 	for name, tables := range map[string]map[string]kaycue.Table{
-		"nil":                nil,
-		"zero table":         {"T": {}},
-		"no type":            {"T": {Columns: []kaycue.Column{{Name: "a"}}}},
-		"unknown type":       {"T": {Columns: []kaycue.Column{{Name: "a", Type: "integer"}}}},
-		"no unit":            {"T": {Columns: []kaycue.Column{{Name: "a", Type: kaycue.Timespan}}}},
-		"unknown unit":       {"T": {Columns: []kaycue.Column{{Name: "a", Type: kaycue.DateTime, Unit: "s"}}}},
-		"invalid unit":       {"T": {Columns: []kaycue.Column{{Name: "a", Type: kaycue.DateTime, Unit: "\xff"}}}},
-		"unit of a long":     {"T": {Columns: []kaycue.Column{{Name: "a", Type: kaycue.Long, Unit: kaycue.Seconds}}}},
-		"duplicate column":   {"T": {Columns: append(long, long...)}},
-		"empty source":       {"T": {Source: []string{}, Columns: long}},
-		"empty source part":  {"T": {Source: []string{""}, Columns: long}},
-		"empty name":         {"": {Columns: long}},
-		"invalid name":       {"T\xff": {Columns: long}},
-		"invalid source":     {"T": {Source: []string{"t\xff"}, Columns: long}},
-		"invalid column":     {"T": {Columns: []kaycue.Column{{Name: "a\xff", Type: kaycue.Long}}}},
-		"one invalid of two": {"T": {Columns: long}, "U": {}},
+		"nil":                 nil,
+		"zero table":          {"T": {}},
+		"no type":             {"T": {Columns: []kaycue.Column{{Name: "a"}}}},
+		"unknown type":        {"T": {Columns: []kaycue.Column{{Name: "a", Type: "integer"}}}},
+		"no unit":             {"T": {Columns: []kaycue.Column{{Name: "a", Type: kaycue.Timespan}}}},
+		"unknown unit":        {"T": {Columns: []kaycue.Column{{Name: "a", Type: kaycue.DateTime, Unit: "s"}}}},
+		"invalid unit":        {"T": {Columns: []kaycue.Column{{Name: "a", Type: kaycue.DateTime, Unit: "\xff"}}}},
+		"invalid source name": {"T": {Columns: []kaycue.Column{{Name: "a", Type: kaycue.Long, Source: "\xff"}}}},
+		"repeated source":     {"T": {Columns: []kaycue.Column{{Name: "a", Type: kaycue.Long, Source: "b"}, {Name: "b", Type: kaycue.Long}}}},
+		"unit of a long":      {"T": {Columns: []kaycue.Column{{Name: "a", Type: kaycue.Long, Unit: kaycue.Seconds}}}},
+		"duplicate column":    {"T": {Columns: append(long, long...)}},
+		"empty source":        {"T": {Source: []string{}, Columns: long}},
+		"empty source part":   {"T": {Source: []string{""}, Columns: long}},
+		"empty name":          {"": {Columns: long}},
+		"invalid name":        {"T\xff": {Columns: long}},
+		"invalid source":      {"T": {Source: []string{"t\xff"}, Columns: long}},
+		"invalid column":      {"T": {Columns: []kaycue.Column{{Name: "a\xff", Type: kaycue.Long}}}},
+		"one invalid of two":  {"T": {Columns: long}, "U": {}},
 	} {
 		_, err := kaycue.New(tables)
 		isConfigError(t, name, err)
@@ -341,8 +343,23 @@ func TestTimesStoredAsIntegers(t *testing.T) {
 	})
 }
 
-func TestColumnsKeepTheirUnitInJSON(t *testing.T) {
-	column := kaycue.Column{Name: "ts", Type: kaycue.DateTime, Unit: kaycue.Milliseconds}
+func TestColumnsWithAnotherNameInTheDatabase(t *testing.T) {
+	k := must(kaycue.New(map[string]kaycue.Table{"Calls": {Columns: []kaycue.Column{
+		{Name: "level", Type: kaycue.String, Source: "severity"},
+		{Name: "ts", Type: kaycue.DateTime, Unit: kaycue.Seconds, Source: "created"},
+	}}}))
+	user := must(k.ForUser(rules{"Calls": kaycue.Where(kaycue.Equals("level", "error"))}))
+	out := must(user.Compile("Calls | where ts > datetime(2024-01-01)", kaycue.Postgres))
+	equal(t, out.Columns, []kaycue.Column{{Name: "level", Type: kaycue.String}, {Name: "ts", Type: kaycue.DateTime}})
+	if !strings.Contains(out.SQL, `t."severity"`) || !strings.Contains(out.SQL, `t."created"`) {
+		t.Error(out.SQL)
+	}
+	_, err := k.ForUser(rules{"Calls": kaycue.Where(kaycue.Equals("severity", "error"))})
+	isConfigError(t, "source in a rule", err)
+}
+
+func TestColumnsKeepTheirOptionsInJSON(t *testing.T) {
+	column := kaycue.Column{Name: "ts", Type: kaycue.DateTime, Unit: kaycue.Milliseconds, Source: "created"}
 	var decoded kaycue.Column
 	if err := json.Unmarshal(must(json.Marshal(column)), &decoded); err != nil {
 		t.Fatal(err)

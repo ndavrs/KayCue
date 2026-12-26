@@ -31,3 +31,4 @@ Calls | where ts between (datetime(2024-01-01) .. 1d) and ts == datetime(2024-01
 Calls | top 5 by ts
 Calls | summarize by ts | where ts > datetime(2024-01-01)
 Calls | summarize sum(d), avg(d), min(d), max(d) by bin(ts, 1h)
+Renamed | where duration > 30s and ['count'] > 0 | sort by id | project ['count'], duration

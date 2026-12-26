@@ -33,12 +33,43 @@ pub(crate) fn check_column_name(name: &str) -> Result<(), &'static str> {
     }
 }
 
+/// A column of a [`Table`].
+#[derive(Debug, Clone)]
+pub struct Column {
+    pub(crate) name: String,
+    pub(crate) source: String,
+    pub(crate) ty: ScalarType,
+    pub(crate) storage: Storage,
+}
+
+impl Column {
+    /// Creates a column whose name in the database is also `name`.
+    pub fn new(name: impl Into<String>, ty: ScalarType) -> Self {
+        let name = name.into();
+        Column { source: name.clone(), name, ty, storage: Storage::Native }
+    }
+
+    /// Sets the column's name in the database. Queries, results, and access rules use only the
+    /// name given to [`Column::new`].
+    pub fn source(mut self, name: impl Into<String>) -> Self {
+        self.source = name.into();
+        self
+    }
+
+    /// Declares how the database stores the values, such as a datetime as an integer number of
+    /// milliseconds since 1970-01-01 UTC.
+    pub fn stored_as(mut self, storage: Storage) -> Self {
+        self.storage = storage;
+        self
+    }
+}
+
 /// A table that queries can name.
 #[derive(Debug, Clone)]
 pub struct Table {
     pub(crate) name: String,
     pub(crate) source: Vec<String>,
-    pub(crate) columns: Vec<(String, ScalarType, Storage)>,
+    pub(crate) columns: Vec<Column>,
 }
 
 impl Table {
@@ -58,13 +89,13 @@ impl Table {
     ///
     /// See the crate documentation for the database types that each [`ScalarType`] supports.
     pub fn column(self, name: impl Into<String>, ty: ScalarType) -> Self {
-        self.stored_column(name, ty, Storage::Native)
+        self.add(Column::new(name, ty))
     }
 
-    /// Adds a column whose database type differs from the default for its type, such as a
-    /// datetime stored as an integer number of milliseconds since 1970-01-01 UTC.
-    pub fn stored_column(mut self, name: impl Into<String>, ty: ScalarType, storage: Storage) -> Self {
-        self.columns.push((name.into(), ty, storage));
+    /// Adds a column that has a different name in the database, or is stored in another form.
+    #[allow(clippy::should_implement_trait)]
+    pub fn add(mut self, column: Column) -> Self {
+        self.columns.push(column);
         self
     }
 
@@ -80,7 +111,8 @@ impl Table {
             return fail("At least one column is required.".into());
         }
         let mut seen = BTreeSet::new();
-        for (name, ty, storage) in &self.columns {
+        let mut sources = BTreeSet::new();
+        for Column { name, source, ty, storage } in &self.columns {
             if let Err(message) = check_column_name(name) {
                 return fail(format!("Column '{name}': {message}"));
             }
@@ -100,6 +132,13 @@ impl Table {
             }
             if !seen.insert(name) {
                 return fail(format!("Column '{name}' is declared twice."));
+            }
+            if source.is_empty() || source.contains('\0') {
+                return fail(format!("Column '{name}': The source name is not valid."));
+            }
+            // Otherwise, hiding one of the columns would leave the same data visible in the other.
+            if !sources.insert(source) {
+                return fail(format!("Column '{name}': Another column already has the source '{source}'."));
             }
         }
         Ok(())

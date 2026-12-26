@@ -211,10 +211,11 @@ class UnitTest < Minitest::Test
       { T: { columns: { a: :long }, sorce: "t" } }, { T: { columns: { a: :long }, source: nil } },
       { T: { columns: { a: :long }, source: [] } }, { T: { columns: { a: :long }, source: [1] } },
       { T: { columns: { a: :long } }, "T" => { columns: { a: :long } } }, { nil => { columns: { a: :long } } },
-      { T: Hash.new({ a: :long }) },
+      { T: Hash.new({ a: :long }) }, { T: { columns: { a: { type: :long, source: :b }, b: :long } } },
       *[
         %i[datetime seconds], {}, { unit: :seconds }, { type: :datetime, units: :seconds }, { type: :datetime, unit: nil },
         { type: :datetime, unit: 1000 }, { type: :datetime, unit: :s }, { type: :timespan },
+        { type: :long, source: nil }, { type: :long, source: [:b] }, { type: :long, source: "" },
       ].map { |column| { T: { columns: { a: column } } } },
     ].each do |tables|
       assert_raises(KayCue::ConfigError, tables.inspect) { KayCue::Schema.new(tables:) }
@@ -231,6 +232,16 @@ class UnitTest < Minitest::Test
                  .compile("Calls | where ts > datetime(2024-01-01) and d > 1m", "sqlite")
     assert_equal [1_704_067_200_000, 60], query.params
     assert_equal %w[long datetime timespan], query.columns.map(&:type)
+  end
+
+  def test_columns_can_have_another_name_in_the_database
+    columns = { level: { type: :string, source: :severity }, ts: { type: :datetime, unit: :seconds, source: "created" } }
+    calls = KayCue::Schema.new(tables: { Calls: { columns: } })
+    query = calls.for_user(tables: { Calls: { where: { level: "error" } } })
+                 .compile("Calls | where ts > datetime(2024-01-01)", "postgres")
+    assert_equal %w[level ts], query.columns.map(&:name)
+    assert_match(/t\."severity".*t\."created"/, query.sql)
+    assert_raises(KayCue::ConfigError) { calls.for_user(tables: { Calls: { where: { severity: "error" } } }) }
   end
 
   def test_rejects_arguments_of_the_wrong_type

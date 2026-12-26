@@ -66,7 +66,7 @@ pub(crate) fn check_policy(schema: &Schema, policy: &AccessPolicy) -> Result<(),
             )));
         }
         for column in columns {
-            if !schema.tables[name].columns.iter().any(|(c, ..)| c == column) {
+            if !schema.tables[name].columns.iter().any(|c| c.name == *column) {
                 return Err(ConfigError(format!("The access policy hides an unknown column '{column}' in '{name}'.")));
             }
         }
@@ -88,10 +88,10 @@ pub(crate) fn check_policy(schema: &Schema, policy: &AccessPolicy) -> Result<(),
 /// Scan columns are numbered in schema order, so a column's id is its position in the table.
 fn policy_filter(filter: &RowFilter, table: &Table) -> Result<Expr, ConfigError> {
     let column = |name: &String| {
-        let position = table.columns.iter().position(|(c, ..)| c == name);
+        let position = table.columns.iter().position(|c| c.name == *name);
         let id = position
             .ok_or_else(|| ConfigError(format!("A row filter uses an unknown column '{name}' in '{}'.", table.name)))?;
-        Ok(Box::new(Expr::new(ExprKind::Column(id), table.columns[id].1)))
+        Ok(Box::new(Expr::new(ExprKind::Column(id), table.columns[id].ty)))
     };
     let literal = |value: &Value, ty: ScalarType, name: &str| {
         let literal = match (value, ty) {
@@ -154,9 +154,9 @@ pub(crate) fn bind(
         if let Some(table) = table {
             source.clone_from(&table.source);
             let hidden = policy.hidden.get(&table.name);
-            for (id, (column, ty, storage)) in table.columns.iter().enumerate() {
-                let scan_type = if *storage == Storage::Native { *ty } else { ScalarType::Long };
-                scan.push(ScanColumn { id, name: column.clone(), ty: scan_type });
+            for (id, column) in table.columns.iter().enumerate() {
+                let scan_type = if column.storage == Storage::Native { column.ty } else { ScalarType::Long };
+                scan.push(ScanColumn { id, source: column.source.clone(), ty: scan_type });
                 binder.column_costs.push(1);
             }
             binder.scope.uncertain = false;
@@ -166,17 +166,17 @@ pub(crate) fn bind(
                 binder.steps.push(Step::Filter(filter));
             }
             let mut converted = Vec::new();
-            for (raw, (column, ty, storage)) in table.columns.iter().enumerate() {
-                if hidden.is_some_and(|h| h.contains(column)) {
+            for (raw, column) in table.columns.iter().enumerate() {
+                if hidden.is_some_and(|h| h.contains(&column.name)) {
                     continue;
                 }
                 let mut id = raw;
-                if let Storage::Integer(unit) = *storage {
+                if let Storage::Integer(unit) = column.storage {
                     let value = Box::new(Expr::new(ExprKind::Column(raw), ScalarType::Long));
-                    id = binder.column_for(Expr::new(ExprKind::FromUnits { value, unit }, *ty), &mut converted);
+                    id = binder.column_for(Expr::new(ExprKind::FromUnits { value, unit }, column.ty), &mut converted);
                     binder.stored.insert(id, (raw, unit));
                 }
-                binder.scope.columns.push(ScopeColumn { name: column.clone(), ty: *ty, id });
+                binder.scope.columns.push(ScopeColumn { name: column.name.clone(), ty: column.ty, id });
             }
             if !converted.is_empty() {
                 binder.steps.push(Step::Compute(converted));

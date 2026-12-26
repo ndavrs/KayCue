@@ -206,7 +206,7 @@ impl Writer {
             .scan
             .iter()
             .map(|c| {
-                let name = format!("t.{}", self.quote(&c.name));
+                let name = format!("t.{}", self.quote(&c.source));
                 let value = match (self.dialect, c.ty) {
                     (Dialect::Sqlite, _) => sqlite::scan_column(&name, c.ty),
                     (_, ScalarType::Long) => name,

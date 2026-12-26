@@ -49,6 +49,9 @@
 //! and every timespan as a whole number of microseconds. A stored integer that is not a datetime
 //! from 0001-01-01 to 9999-12-31 makes a query that reads it fail.
 //!
+//! [`Column::source`] gives a column another name in the database. Queries, results, messages about
+//! queries, and the [`AccessPolicy`] use only the KQL name.
+//!
 //! # Differences from Kusto
 //!
 //! - A null string stays null, although Kusto has no null strings. Text operators such as
@@ -85,7 +88,7 @@ mod types;
 
 pub use assist::{CompletionItem, CompletionKind, Completions, Hover};
 pub use diagnostic::{Diagnostic, DiagnosticCode, Span};
-pub use schema::{AccessPolicy, ConfigError, RowFilter, Schema, Table};
+pub use schema::{AccessPolicy, Column, ConfigError, RowFilter, Schema, Table};
 pub use sql::Dialect;
 pub use types::{ScalarType, Storage, TimeUnit, Value};
 

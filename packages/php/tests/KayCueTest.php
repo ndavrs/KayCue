@@ -240,6 +240,10 @@ final class KayCueTest extends TestCase
         yield 'a null unit' => [['columns' => ['a' => ['type' => 'datetime', 'unit' => null]]]];
         yield 'a number as a unit' => [['columns' => ['a' => ['type' => 'datetime', 'unit' => 1000]]]];
         yield 'an unknown unit' => [['columns' => ['a' => ['type' => 'datetime', 'unit' => 's']]]];
+        yield 'a null column source' => [['columns' => ['a' => ['type' => 'long', 'source' => null]]]];
+        yield 'a column source as a list' => [['columns' => ['a' => ['type' => 'long', 'source' => ['b']]]]];
+        yield 'an empty column source' => [['columns' => ['a' => ['type' => 'long', 'source' => '']]]];
+        yield 'a repeated column source' => [['columns' => ['a' => ['type' => 'long', 'source' => 'b'], 'b' => 'long']]];
         yield 'a timespan without a unit' => [['columns' => ['a' => ['type' => 'timespan']]]];
         yield 'a misspelled option' => [['columns' => ['a' => 'long'], 'sorce' => 't']];
         yield 'a source that is not a string' => [['columns' => ['a' => 'long'], 'source' => [1]]];
@@ -309,6 +313,20 @@ final class KayCueTest extends TestCase
             ->compile('Calls | where ts > datetime(2024-01-01) and d > 1m', 'sqlite');
         self::assertSame([1704067200000, 60], $query->params);
         self::assertEquals([new Column('id', 'long'), new Column('ts', 'datetime'), new Column('d', 'timespan')], $query->columns);
+    }
+
+    public function testColumnsCanHaveAnotherNameInTheDatabase(): void
+    {
+        $kaycue = new KayCue(['Calls' => ['columns' => [
+            'level' => ['type' => 'string', 'source' => 'severity'],
+            'ts' => ['type' => 'datetime', 'unit' => 'seconds', 'source' => 'created'],
+        ]]]);
+        $query = $kaycue->forUser(['Calls' => ['where' => ['level' => 'error']]])
+            ->compile('Calls | where ts > datetime(2024-01-01)', 'postgres');
+        self::assertEquals([new Column('level', 'string'), new Column('ts', 'datetime')], $query->columns);
+        self::assertMatchesRegularExpression('/t\."severity".*t\."created"/', $query->sql);
+        $this->expectException(ConfigException::class);
+        $kaycue->forUser(['Calls' => ['where' => ['severity' => 'error']]]);
     }
 
     public function testSurvivesUnusualTextAndKeepsSchemasSeparate(): void

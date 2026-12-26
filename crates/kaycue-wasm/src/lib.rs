@@ -6,8 +6,8 @@
 use std::cell::RefCell;
 
 use kaycue::{
-    byte_offset, utf16_offset, AccessPolicy, CompletionKind, Diagnostic, Dialect, RowFilter, ScalarType, Schema, Span,
-    Storage, Table, TimeUnit, Translator, Value,
+    byte_offset, utf16_offset, AccessPolicy, Column, CompletionKind, Diagnostic, Dialect, RowFilter, ScalarType,
+    Schema, Span, Storage, Table, TimeUnit, Translator, Value,
 };
 use serde::{Deserialize, Deserializer};
 use serde_json::{json, Value as Json};
@@ -114,17 +114,25 @@ impl ColumnConfig {
         ty
     }
 
-    fn storage(&self) -> Result<Storage, String> {
-        let Self::WithOptions(_, _, options) = self else { return Ok(Storage::Native) };
-        if let Some(unknown) = options.keys().find(|key| *key != "unit") {
-            return Err(format!("The option '{unknown}' is unknown. The only option is 'unit'."));
+    fn build(&self, ty: ScalarType) -> Result<Column, String> {
+        let mut column = Column::new(self.name(), ty);
+        let Self::WithOptions(_, _, options) = self else { return Ok(column) };
+        if options.is_empty() {
+            return Err("The options are empty.".into());
         }
-        match options.get("unit").and_then(Json::as_str) {
-            Some("seconds") => Ok(Storage::Integer(TimeUnit::Seconds)),
-            Some("milliseconds") => Ok(Storage::Integer(TimeUnit::Milliseconds)),
-            Some("microseconds") => Ok(Storage::Integer(TimeUnit::Microseconds)),
-            _ => Err("The unit must be 'seconds', 'milliseconds', or 'microseconds'.".into()),
+        for (option, value) in options {
+            column = match option.as_str() {
+                "unit" => column.stored_as(Storage::Integer(match value.as_str() {
+                    Some("seconds") => TimeUnit::Seconds,
+                    Some("milliseconds") => TimeUnit::Milliseconds,
+                    Some("microseconds") => TimeUnit::Microseconds,
+                    _ => return Err("The unit must be 'seconds', 'milliseconds', or 'microseconds'.".into()),
+                })),
+                "source" => column.source(value.as_str().ok_or("The source must be a string.")?),
+                _ => return Err(format!("The option '{option}' is unknown. Use 'unit' or 'source'.")),
+            };
         }
+        Ok(column)
     }
 }
 
@@ -208,8 +216,8 @@ fn build_schema(tables: &[TableConfig]) -> Result<Schema, String> {
                     config.name
                 )
             })?;
-            let storage = column.storage().map_err(|e| format!("Table '{}': Column '{name}': {e}", config.name))?;
-            table = table.stored_column(name, ty, storage);
+            let built = column.build(ty).map_err(|e| format!("Table '{}': Column '{name}': {e}", config.name))?;
+            table = table.add(built);
         }
         built.push(table);
     }
@@ -450,7 +458,7 @@ mod tests {
         assert!(handle(&mut State::default(), b"").is_err());
     }
 
-    /// A unit that the core ignored would make it read the integers as text.
+    /// An option that the core ignored would make it read the wrong data.
     #[test]
     fn column_options_are_exact() {
         let set = |column: &str| {
@@ -474,6 +482,12 @@ mod tests {
             r#"["a","datetime",{"Unit":"seconds"}]"#,
             r#"["a","datetime",{"unit":"seconds"},{}]"#,
             r#"["a","long",{"unit":"seconds"}]"#,
+            r#"["a","long",{"source":null}]"#,
+            r#"["a","long",{"source":["b"]}]"#,
+            r#"["a","long",{"source":""}]"#,
+            r#"["a","long",{"source":"b\u0000"}]"#,
+            r#"["a","long",{"source":"b","unit":null}]"#,
+            r#"["a","long",{"source":"b"}],["b","long"]"#,
         ] {
             assert!(set(column).is_err(), "{column}");
         }

@@ -256,10 +256,30 @@ public class UnitTests
         Rejects(() => Create(new([("a", ColumnType.DateTime, default(TimeUnit))])));
         Rejects(() => Create(new([("a", ColumnType.DateTime, (TimeUnit)99)])));
         Rejects(() => new TableDefinition([default(ColumnDefinition)]));
+        Rejects(() => Create(new([new("a", ColumnType.Long, Source: "")])));
+        Rejects(() => Create(new([new("a", ColumnType.Long, Source: "\udc00")])));
+        Rejects(() => Create(new([new("a", ColumnType.Long, Source: "b"), ("b", ColumnType.Long)])));
         Rejects(() => new TableDefinition((IEnumerable<ColumnDefinition>)null!));
         Rejects(() => Create(new([("a", ColumnType.Long), ("a", ColumnType.Long)])));
         Rejects(() => Create(new([("a", ColumnType.Long)], source: [])));
         Rejects(() => new TableDefinition([("a", ColumnType.Long)], source: [null!]));
+    }
+
+    [Fact]
+    public void ColumnsCanHaveAnotherNameInTheDatabase()
+    {
+        var calls = new KayCueTranslator(new Dictionary<string, TableDefinition>
+        {
+            ["Calls"] = new([
+                ("id", ColumnType.Long), new("level", ColumnType.String, Source: "severity"),
+                new("ts", ColumnType.DateTime, TimeUnit.Seconds, "created"),
+            ]),
+        });
+        var query = calls.ForUser(new Dictionary<string, AccessRule> { ["Calls"] = AccessRule.Where([("level", "error")]) })
+            .Compile("Calls | where ts > datetime(2024-01-01)", Dialect.Postgres);
+        Assert.Equal(["id", "level", "ts"], query.Columns.Select(c => c.Name));
+        Assert.Matches("t\\.\"severity\".*t\\.\"created\"", query.Sql);
+        Rejects(() => calls.ForUser(new Dictionary<string, AccessRule> { ["Calls"] = AccessRule.Where([("severity", "error")]) }));
     }
 
     [Fact]

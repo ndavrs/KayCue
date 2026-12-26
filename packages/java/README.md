@@ -144,6 +144,18 @@ Users then write queries such as `where created_at > ago(1h) and duration > 30s`
 
 SQLite has no datetime type. The [Node.js README](https://github.com/ndavrs/KayCue/blob/main/packages/node/README.md#choose-column-types) describes the text that KayCue reads as a datetime, and which comparisons cannot use an index.
 
+### Rename columns
+
+A column can have a different name in KQL than in the database. Give it a source name, which is its name in the database:
+
+```java
+new Table()
+    .column("level", ColumnType.STRING, "log_severity")
+    .column("duration", ColumnType.TIMESPAN, TimeUnit.MILLISECONDS, "duration_ms")
+```
+
+Queries, results, error messages, and access rules use only the KQL name. Two columns of a table cannot have the same source, because hiding one of them would leave its data visible in the other.
+
 ### Read the results
 
 `query.columns()` lists the name and type of each result column. These methods of `ResultSet` work with the drivers:

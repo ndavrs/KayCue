@@ -98,20 +98,20 @@ def _table(name: str, value: object) -> dict[str, Any]:
 
 
 def _column(name: str, value: object, table: str) -> list[Any]:
-    """A column is the name of its type, or a dict that also has the unit of a stored integer."""
+    """A column is the name of its type, or a dict that can also have a unit and a source."""
     if isinstance(value, str):
         return [name, value]
     what = f"{table}: The column '{name}'"
     if not isinstance(value, Mapping):
         raise KayCueConfigError(f"{what} must be a str or a dict, but it is a value of type {type(value).__name__}.")
-    column = _options(value, ["type", "unit"], what)
-    if not isinstance(column.get("type"), str):
+    column = _options(value, ["type", "unit", "source"], what)
+    kind = column.pop("type", None)
+    if not isinstance(kind, str):
         raise KayCueConfigError(f"{what} needs a 'type', which must be a str.")
-    if "unit" not in column:
-        return [name, column["type"]]
-    if not isinstance(column["unit"], str):
-        raise KayCueConfigError(f"{what}: 'unit' must be a str.")
-    return [name, column["type"], {"unit": column["unit"]}]
+    for option, content in column.items():
+        if not isinstance(content, str):
+            raise KayCueConfigError(f"{what}: '{option}' must be a str.")
+    return [name, kind, column] if column else [name, kind]
 
 
 def max_rows(value: object) -> int | None:

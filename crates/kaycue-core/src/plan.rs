@@ -62,7 +62,8 @@ impl Plan {
 #[derive(Debug)]
 pub(crate) struct ScanColumn {
     pub id: ColumnId,
-    pub name: String,
+    /// The name in the database.
+    pub source: String,
     pub ty: ScalarType,
 }
 

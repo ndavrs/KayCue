@@ -118,11 +118,19 @@ public class CasesTests
         tables.EnumerateArray().ToDictionary(
             t => t.GetProperty("name").GetString()!,
             t => new TableDefinition(
-                t.GetProperty("columns").EnumerateArray().Select(c => new ColumnDefinition(
-                    c[0].GetString()!,
-                    ToEnum<ColumnType>(c[1].GetString()!),
-                    c.GetArrayLength() == 3 ? ToEnum<TimeUnit>(c[2].GetProperty("unit").GetString()!) : null)),
+                t.GetProperty("columns").EnumerateArray().Select(ToColumn),
                 t.GetProperty("source").EnumerateArray().Select(p => p.GetString()!)));
+
+    private static ColumnDefinition ToColumn(JsonElement column)
+    {
+        string? Option(string name) =>
+            column.GetArrayLength() == 3 && column[2].TryGetProperty(name, out var value) ? value.GetString() : null;
+        return new(
+            column[0].GetString()!,
+            ToEnum<ColumnType>(column[1].GetString()!),
+            Option("unit") is { } unit ? ToEnum<TimeUnit>(unit) : null,
+            Option("source"));
+    }
 
     /// <summary>A name that the enum does not have becomes an undefined member, which is this mistake in C#.</summary>
     private static T ToEnum<T>(string name) where T : struct, Enum =>
