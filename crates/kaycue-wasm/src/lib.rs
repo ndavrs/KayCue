@@ -7,7 +7,7 @@ use std::cell::RefCell;
 
 use kaycue::{
     byte_offset, utf16_offset, AccessPolicy, CompletionKind, Diagnostic, Dialect, RowFilter, ScalarType, Schema, Span,
-    Table, Translator, Value,
+    Storage, Table, TimeUnit, Translator, Value,
 };
 use serde::{Deserialize, Deserializer};
 use serde_json::{json, Value as Json};
@@ -90,8 +90,42 @@ enum Request {
 struct TableConfig {
     name: String,
     source: Vec<String>,
-    /// Pairs, because the column order matters.
-    columns: Vec<(String, String)>,
+    /// A list, because the column order matters.
+    columns: Vec<ColumnConfig>,
+}
+
+/// A name and a type, and options if the column has any.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum ColumnConfig {
+    Plain(String, String),
+    /// `build_schema` checks the options, because its errors can name the column.
+    WithOptions(String, String, serde_json::Map<String, Json>),
+}
+
+impl ColumnConfig {
+    fn name(&self) -> &str {
+        let (Self::Plain(name, _) | Self::WithOptions(name, ..)) = self;
+        name
+    }
+
+    fn type_name(&self) -> &str {
+        let (Self::Plain(_, ty) | Self::WithOptions(_, ty, _)) = self;
+        ty
+    }
+
+    fn storage(&self) -> Result<Storage, String> {
+        let Self::WithOptions(_, _, options) = self else { return Ok(Storage::Native) };
+        if let Some(unknown) = options.keys().find(|key| *key != "unit") {
+            return Err(format!("The option '{unknown}' is unknown. The only option is 'unit'."));
+        }
+        match options.get("unit").and_then(Json::as_str) {
+            Some("seconds") => Ok(Storage::Integer(TimeUnit::Seconds)),
+            Some("milliseconds") => Ok(Storage::Integer(TimeUnit::Milliseconds)),
+            Some("microseconds") => Ok(Storage::Integer(TimeUnit::Microseconds)),
+            _ => Err("The unit must be 'seconds', 'milliseconds', or 'microseconds'.".into()),
+        }
+    }
 }
 
 /// Reads an optional value whose field must be present, even if it is null. A wrapper that
@@ -148,6 +182,7 @@ fn parse_type(name: &str) -> Option<ScalarType> {
         "real" => ScalarType::Real,
         "string" => ScalarType::String,
         "datetime" => ScalarType::DateTime,
+        "timespan" => ScalarType::Timespan,
         _ => return None,
     })
 }
@@ -165,14 +200,16 @@ fn build_schema(tables: &[TableConfig]) -> Result<Schema, String> {
     let mut built = Vec::new();
     for config in tables {
         let mut table = Table::new(&config.name).source(&config.source);
-        for (name, ty) in &config.columns {
+        for column in &config.columns {
+            let (name, ty) = (column.name(), column.type_name());
             let ty = parse_type(ty).ok_or_else(|| {
                 format!(
-                    "Table '{}': Column '{name}' has the unknown type '{ty}'. Use bool, long, real, string, or datetime.",
+                    "Table '{}': Column '{name}' has the unknown type '{ty}'. Use bool, long, real, string, datetime, or timespan.",
                     config.name
                 )
             })?;
-            table = table.column(name, ty);
+            let storage = column.storage().map_err(|e| format!("Table '{}': Column '{name}': {e}", config.name))?;
+            table = table.stored_column(name, ty, storage);
         }
         built.push(table);
     }
@@ -182,7 +219,7 @@ fn build_schema(tables: &[TableConfig]) -> Result<Schema, String> {
 impl State {
     fn column_type(&self, table: &str, column: &str) -> Option<ScalarType> {
         let table = self.tables.iter().find(|t| t.name == table)?;
-        parse_type(&table.columns.iter().find(|(name, _)| name == column)?.1)
+        parse_type(table.columns.iter().find(|c| c.name() == column)?.type_name())
     }
 
     fn policy(&self, access: Vec<Access>) -> Result<AccessPolicy, String> {
@@ -411,6 +448,35 @@ mod tests {
             assert!(compile(access, r#","maxRows":null"#).is_err(), "{access}");
         }
         assert!(handle(&mut State::default(), b"").is_err());
+    }
+
+    /// A unit that the core ignored would make it read the integers as text.
+    #[test]
+    fn column_options_are_exact() {
+        let set = |column: &str| {
+            let tables = format!(r#"[{{"name":"T","source":["T"],"columns":[{column}]}}]"#);
+            handle(&mut State::default(), format!(r#"{{"method":"setSchema","tables":{tables}}}"#).as_bytes())
+        };
+        for unit in ["seconds", "milliseconds", "microseconds"] {
+            for ty in ["datetime", "timespan"] {
+                assert!(set(&format!(r#"["a","{ty}",{{"unit":"{unit}"}}]"#)).is_ok(), "{ty} {unit}");
+            }
+        }
+        for column in [
+            r#"["a"]"#,
+            r#"["a","datetime",null]"#,
+            r#"["a","datetime","seconds"]"#,
+            r#"["a","datetime",["seconds"]]"#,
+            r#"["a","datetime",{}]"#,
+            r#"["a","datetime",{"unit":null}]"#,
+            r#"["a","datetime",{"unit":1000}]"#,
+            r#"["a","datetime",{"unit":"Seconds"}]"#,
+            r#"["a","datetime",{"Unit":"seconds"}]"#,
+            r#"["a","datetime",{"unit":"seconds"},{}]"#,
+            r#"["a","long",{"unit":"seconds"}]"#,
+        ] {
+            assert!(set(column).is_err(), "{column}");
+        }
     }
 
     #[test]
