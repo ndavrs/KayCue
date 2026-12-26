@@ -13,6 +13,16 @@ export type FilterValue = boolean | number | bigint | string;
 export type ColumnDefinition =
   | ColumnType
   | { type: ColumnType; unit?: never; source?: string }
+  | {
+      type: "dynamic";
+      unit?: never;
+      source?: string;
+      /**
+       * Paths that the values usually have, and their types, such as `{ "exit.code": "long", "items[0].id": "long" }`.
+       * An index stands for every element. This only helps `complete` and `hover`, and changes no query.
+       */
+      paths?: Record<string, ColumnType | "timespan">;
+    }
   | { type: "datetime" | "timespan"; unit: TimeUnit; source?: string };
 
 export interface TableDefinition {

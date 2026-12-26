@@ -133,6 +133,12 @@ test("rejects an invalid schema", () => {
     { T: { columns: { a: { type: "long", source: undefined } } } },
     { T: { columns: { a: { type: "long", source: ["b"] } } } },
     { T: { columns: { a: { type: "long", source: "" } } } },
+    { T: { columns: { a: { type: "dynamic", paths: undefined } } } },
+    { T: { columns: { a: { type: "dynamic", paths: [["b", "long"]] } } } },
+    { T: { columns: { a: { type: "dynamic", paths: { b: undefined } } } } },
+    { T: { columns: { a: { type: "dynamic", paths: { b: "int" } } } } },
+    { T: { columns: { a: { type: "dynamic", paths: { "b c": "long" } } } } },
+    { T: { columns: { a: { type: "long", paths: { b: "long" } } } } },
     { T: { columns: { a: { type: "long", source: "b" }, b: "long" } } },
   ]) {
     assert.throws(() => new KayCue({ tables }), KayCueConfigError, inspect(tables));
@@ -146,6 +152,16 @@ test("reads datetimes and timespans that are stored as integers", () => {
   const query = calls.forUser({ tables: { Calls: { allRows: true } } }).compile("Calls | where ts > datetime(2024-01-01) and d > 1m", "sqlite");
   assert.deepEqual(query.params, [1704067200000n, 60n]);
   assert.deepEqual(query.columns.map((c) => c.type), ["long", "datetime", "timespan"]);
+});
+
+test("suggests the known paths of a dynamic column", () => {
+  const paths = { command: "string", "exit.code": "long", "['file-path']": "string" };
+  const docs = new KayCue({ tables: { Docs: { columns: { input: { type: "dynamic", paths } } } } });
+  delete paths.command;
+  const user = docs.forUser({ tables: { Docs: { allRows: true } } });
+  const { items } = user.complete("Docs | where input.", 19);
+  assert.deepEqual(items.map((i) => [i.insertText, i.detail]), [["command", "string"], ["exit", "dynamic"], ["['file-path']", "string"]]);
+  assert.equal(user.hover("Docs | where input.exit.code", 25).title, "code: long");
 });
 
 test("columns can have another name in the database", () => {
