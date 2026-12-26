@@ -47,7 +47,7 @@
 //!
 //! [`Storage::Integer`] never shows in a result. The query returns such a datetime like any other,
 //! and every timespan as a whole number of microseconds. A stored integer that is not a datetime
-//! from 0001-01-01 to 9999-12-31 makes the query fail.
+//! from 0001-01-01 to 9999-12-31 makes a query that reads it fail.
 //!
 //! # Differences from Kusto
 //!
@@ -58,6 +58,9 @@
 //! - A `real` that overflows gives infinity on SQLite, like in Kusto, and an error on the others.
 //! - `dcount()` is exact, and not an estimate.
 //! - Datetimes and timespans have microsecond precision, and not 100 nanoseconds.
+//! - Comparing a column that has [`Storage::Integer`] with a constant, or sorting by it, uses the
+//!   stored integer directly, so that the database can use an index. Therefore, this does not fail
+//!   for a stored value that is outside the supported range.
 //!
 //! # Platform independence
 //!

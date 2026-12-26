@@ -508,6 +508,7 @@ impl Writer {
                 format!("CAST({} AS {})", self.value(inner), if postgres { "double precision" } else { "DOUBLE" })
             }
             ExprKind::FromUnits { value, unit } => self.stored_time(value, *unit, e.ty),
+            ExprKind::ToUnits { value, unit, round_up } => self.time_units(value, *unit, *round_up),
             ExprKind::Arith { op: ArithOp::Mod, left, right } => {
                 let (l, a, b, c) = (self.operand(left), self.divisor(right), self.divisor(right), self.divisor(right));
                 format!("((({l} % {a}) + ABS({b})) % ABS({c}))")
@@ -584,6 +585,32 @@ impl Writer {
         format!(
             "({epoch} + ({whole} / {per_second}) * INTERVAL '1 second' + ({rest} % {per_second}) * INTERVAL '1 {name}')"
         )
+    }
+
+    fn time_units(&mut self, value: &Expr, unit: TimeUnit, round_up: bool) -> String {
+        let micros = unit.micros();
+        let mut since_1970 = || {
+            let value = self.checked(value);
+            let count = match self.dialect {
+                Dialect::Postgres => format!("CAST(EXTRACT(EPOCH FROM {value}) * 1000000 AS bigint)"),
+                Dialect::MySql => {
+                    format!("TIMESTAMPDIFF(MICROSECOND, CAST('1970-01-01 00:00:00' AS DATETIME(6)), {value})")
+                }
+                Dialect::Sqlite => value,
+            };
+            if round_up && micros > 1 {
+                format!("({count} + {})", micros - 1)
+            } else {
+                count
+            }
+        };
+        if micros == 1 {
+            return since_1970();
+        }
+        // Division truncates toward zero, so the remainder is removed first.
+        let (count, again) = (since_1970(), since_1970());
+        let divide = if self.dialect == Dialect::MySql { "DIV" } else { "/" };
+        format!("(({count} - ((({again} % {micros}) + {micros}) % {micros})) {divide} {micros})")
     }
 
     fn bin(&mut self, value: &Expr, size: &Expr) -> String {

@@ -569,6 +569,89 @@ fn sqlite_rejects_stored_values_that_are_not_integers() {
     }
 }
 
+/// Comparisons with a constant use the stored integer, so the constant is rounded to its unit.
+#[test]
+fn stored_comparisons_at_boundaries() {
+    // The rows 1, 2, 3, and 5 hold 2024-01-01, one millisecond later, -1 ms, and one hour later.
+    let whole = [(">", "2 5"), (">=", "1 2 5"), ("<", "3"), ("<=", "1 3"), ("==", "1"), ("!=", "2 3 4 5")];
+    let between = [(">", "2 5"), (">=", "2 5"), ("<", "1 3"), ("<=", "1 3"), ("==", ""), ("!=", "1 2 3 4 5")];
+    let next = [(">", "5"), (">=", "2 5"), ("<", "1 3"), ("<=", "1 2 3"), ("==", "2"), ("!=", "1 3 4 5")];
+    let before_1970 = [(">", "1 2 5"), (">=", "1 2 5"), ("<", "3"), ("<=", "3"), ("==", ""), ("!=", "1 2 3 4 5")];
+    let minus_one = [(">", "1 2 5"), (">=", "1 2 3 5"), ("<", ""), ("<=", "3"), ("==", "3"), ("!=", "1 2 4 5")];
+    // The rows of `d` hold 1500 ms, 1 ms, -1 ms, null, and 0.
+    let one_ms = [(">", "1"), (">=", "1 2"), ("<", "3 5"), ("<=", "2 3 5"), ("==", "2"), ("!=", "1 3 4 5")];
+    let part_ms = [(">", "1"), (">=", "1"), ("<", "2 3 5"), ("<=", "2 3 5"), ("==", ""), ("!=", "1 2 3 4 5")];
+    let minus_part = [(">", "1 2 5"), (">=", "1 2 5"), ("<", "3"), ("<=", "3"), ("==", ""), ("!=", "1 2 3 4 5")];
+    let tables = [
+        ("ts", "datetime(2024-01-01)", whole),
+        ("ts", "datetime(2024-01-01 00:00:00.0005)", between),
+        ("ts", "datetime(2024-01-01 00:00:00.001)", next),
+        ("ts", "datetime(1969-12-31 23:59:59.9995)", before_1970),
+        ("ts", "datetime(1969-12-31 23:59:59.999)", minus_one),
+        // The database rounds these, because they are not literals.
+        ("ts", "(datetime(2024-01-01) + 0ms)", whole),
+        ("ts", "(datetime(2024-01-01) + 0.5ms)", between),
+        ("ts", "(datetime(2024-01-01) + 1ms)", next),
+        ("ts", "(datetime(1970-01-01) - 0.5ms)", before_1970),
+        ("ts", "(datetime(1970-01-01) - 1ms)", minus_one),
+        // The rows of `started` hold 2024-01-01, 2038-01-19, -1 s, null, and 1970-01-01.
+        ("started", "datetime(1969-12-31 23:59:59.5)", before_1970),
+        ("started", "datetime(1969-12-31 23:59:59)", minus_one),
+        ("d", "1ms", one_ms),
+        ("d", "1.5ms", part_ms),
+        ("d", "timespan(-0.5ms)", minus_part),
+        ("d", "timespan(-1ms)", minus_one),
+    ];
+    let mut cases = Vec::new();
+    for (column, constant, results) in tables {
+        for (op, ids) in results {
+            let flipped = match op {
+                "<" => ">",
+                "<=" => ">=",
+                ">" => "<",
+                ">=" => "<=",
+                other => other,
+            };
+            cases.push((format!("{column} {op} {constant}"), ids));
+            cases.push((format!("{constant} {flipped} {column}"), ids));
+            // The same comparison without the stored integer.
+            cases.push((format!("{column} + 0s {op} {constant}"), ids));
+        }
+    }
+    for (condition, ids) in [
+        ("ts between (datetime(2024-01-01) .. datetime(2024-01-01 00:00:00.0005))", "1"),
+        ("ts between (datetime(2024-01-01 00:00:00.0005) .. datetime(2024-01-01 00:00:00.001))", "2"),
+        ("ts between (datetime(2024-01-01 00:00:00.0005) .. datetime(2024-01-01 00:00:00.0009))", ""),
+        ("ts !between (datetime(2024-01-01) .. datetime(2024-01-01 00:00:00.001))", "3 5"),
+        ("ts between (datetime(2024-01-01) .. 1h)", "1 2 5"),
+        ("ts between (datetime(2024-01-01) .. ts)", "1 2 5"),
+        ("ts between (ago(36500d) .. now())", "1 2 3 5"),
+        ("d between (0.5ms .. 1.5ms)", "2"),
+        ("d between (timespan(-1.5ms) .. 0s)", "3 5"),
+        ("ts > ago(36500d)", "1 2 3 5"),
+        ("ts >= now()", ""),
+        ("not(ts == datetime(2024-01-01))", "2 3 4 5"),
+        ("not(ts > datetime(2024-01-01))", "1 3"),
+        ("ts > started", "3 5"),
+        ("us >= 0.002ms", "1 5"),
+    ] {
+        cases.push((condition.to_owned(), ids));
+    }
+    let cases: Vec<_> = cases
+        .iter()
+        .map(|(c, ids)| (format!("C | where {c} | project id | sort by id asc"), ids.replace(' ', "; ")))
+        .collect();
+    expect_calls(&cases.iter().map(|(q, e)| (q.as_str(), e.as_str())).collect::<Vec<_>>());
+    expect_calls(&[
+        // A rename keeps the stored integer, and an aggregation drops it.
+        ("C | project id, x = ts | where x > datetime(2024-01-01) | sort by x | project id", "5; 2"),
+        ("C | extend ts = ts + 1h | where ts > datetime(2024-01-01 01:00) | project id | sort by id asc", "2; 5"),
+        ("C | summarize by ts | where ts > datetime(2024-01-01) | sort by ts asc | count", "2"),
+        ("C | distinct ts, d | where d < 1ms | sort by ts | project d", "0; -1000"),
+        ("C | summarize a = countif(ts > datetime(2024-01-01)), b = max(ts) > datetime(2024-01-01)", "2 true"),
+    ]);
+}
+
 /// Every query in the core's exact-output test must also run.
 #[test]
 fn golden_queries_run() {
@@ -663,6 +746,36 @@ fn sqlite_reads_iso_dates_and_rejects_others() {
     }
 }
 
+/// Describes how SQLite would run a query.
+fn sqlite_plan(db: &rusqlite::Connection, compiled: &CompiledQuery) -> String {
+    let mut statement = db.prepare(&format!("EXPLAIN QUERY PLAN {}", compiled.sql)).unwrap();
+    let mut rows = statement.raw_query();
+    let mut plan = String::new();
+    while let Some(row) = rows.next().unwrap() {
+        plan.push_str(&row.get::<_, String>(3).unwrap());
+        plan.push('\n');
+    }
+    plan
+}
+
+#[test]
+fn sqlite_uses_index_on_stored_datetime() {
+    let schema = Schema::new([calls_table("C")]).unwrap();
+    let policy = AccessPolicy::new().allow_all_rows("C");
+    let translator = Translator::new(&schema, &policy).unwrap();
+    let db = rusqlite::Connection::open_in_memory().unwrap();
+    db.execute_batch(&format!("CREATE TABLE {CALLS} {CALLS_COLUMNS}; CREATE INDEX c_ts ON {CALLS} (ts)")).unwrap();
+    for (query, expected) in [
+        ("C | where ts > ago(1h) | take 5", "USING INDEX c_ts (ts>?)"),
+        ("C | where ts between (ago(2h) .. ago(1h)) | count", "INDEX c_ts (ts>? AND ts<?)"),
+        ("C | where ts == datetime(2024-01-01)", "USING INDEX c_ts (ts=?)"),
+        ("C | top 5 by ts", "USING INDEX c_ts"),
+    ] {
+        let plan = sqlite_plan(&db, &translator.compile(query, Dialect::Sqlite).unwrap());
+        assert!(plan.contains(expected) && !plan.contains("TEMP B-TREE"), "{query}\n{plan}");
+    }
+}
+
 #[test]
 fn sqlite_can_use_indexes() {
     let schema =
@@ -672,11 +785,6 @@ fn sqlite_can_use_indexes() {
     db.execute_batch("CREATE TABLE I (id INTEGER, name TEXT); CREATE INDEX by_both ON I (id, name)").unwrap();
     let query = "I | extend x = id + 1 | where name == 'a' | where x > 1 | take 5";
     let compiled = Translator::new(&schema, &policy).unwrap().compile(query, Dialect::Sqlite).unwrap();
-    let mut statement = db.prepare(&format!("EXPLAIN QUERY PLAN {}", compiled.sql)).unwrap();
-    let mut rows = statement.raw_query();
-    let mut plan = String::new();
-    while let Some(row) = rows.next().unwrap() {
-        plan.push_str(&row.get::<_, String>(3).unwrap());
-    }
+    let plan = sqlite_plan(&db, &compiled);
     assert!(plan.contains("(id=? AND name=?)"), "{plan}");
 }

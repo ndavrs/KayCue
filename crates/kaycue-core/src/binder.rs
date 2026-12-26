@@ -240,6 +240,22 @@ fn boxed(expr: Expr) -> Box<Expr> {
     Box::new(expr)
 }
 
+/// Converts a constant datetime or timespan to a whole number of units, to compare it with a
+/// stored integer. Returns `None` if the database would have to compute a timespan.
+fn bound(constant: &Expr, unit: TimeUnit, round_up: bool) -> Option<Expr> {
+    match constant.kind {
+        ExprKind::Literal(Literal::DateTime(v) | Literal::Timespan(v)) => {
+            let rounds_up = round_up && v.rem_euclid(unit.micros()) != 0;
+            Some(Expr::literal(Literal::Long(v.div_euclid(unit.micros()) + i64::from(rounds_up))))
+        }
+        _ if constant.ty == ScalarType::DateTime && constant.is_constant_time() => {
+            let kind = ExprKind::ToUnits { value: boxed(constant.clone()), unit, round_up };
+            Some(Expr::new(kind, ScalarType::Long))
+        }
+        _ => None,
+    }
+}
+
 fn to_real(expr: Expr) -> Expr {
     match expr.kind {
         _ if expr.ty == ScalarType::Real => expr,
@@ -406,8 +422,49 @@ impl Binder {
         Ok(bound)
     }
 
+    /// If the expression is a column that was converted from a stored integer, returns the column
+    /// that holds the integer, and its unit.
+    fn stored_side(&self, expr: &Expr) -> Option<(Expr, TimeUnit)> {
+        let ExprKind::Column(id) = expr.kind else { return None };
+        let (raw, unit) = *self.stored.get(&id)?;
+        Some((Expr::new(ExprKind::Column(raw), ScalarType::Long), unit))
+    }
+
+    /// Compares the stored integer with a constant, so that the database can use an index.
+    /// Returns `None` if this is not such a comparison.
+    fn stored_compare(&self, op: CompareOp, left: &Expr, right: &Expr) -> Option<ExprKind> {
+        let Some((raw, unit)) = self.stored_side(left) else {
+            self.stored_side(right)?;
+            let flipped = match op {
+                CompareOp::Lt => CompareOp::Gt,
+                CompareOp::Le => CompareOp::Ge,
+                CompareOp::Gt => CompareOp::Lt,
+                CompareOp::Ge => CompareOp::Le,
+            };
+            return self.stored_compare(flipped, right, left);
+        };
+        // `x > 1.5` means `x > 1` for a whole number, and `x >= 1.5` means `x >= 2`.
+        let limit = bound(right, unit, matches!(op, CompareOp::Ge | CompareOp::Lt))?;
+        Some(ExprKind::Compare { op, left: boxed(raw), right: boxed(limit) })
+    }
+
+    /// Like [`Self::stored_compare`], for equality with a literal that is a whole number of units.
+    fn stored_equal(&self, left: &Expr, right: &Expr, negated: bool) -> Option<ExprKind> {
+        let (column, literal) = if left.is_literal() { (right, left) } else { (left, right) };
+        let (raw, unit) = self.stored_side(column)?;
+        match literal.kind {
+            ExprKind::Literal(Literal::DateTime(v) | Literal::Timespan(v)) if v % unit.micros() == 0 => {
+                let value = Expr::literal(Literal::Long(v / unit.micros()));
+                Some(ExprKind::Equal { left: boxed(raw), right: boxed(value), negated })
+            }
+            _ => None,
+        }
+    }
+
     fn sort_key(&mut self, key: &ast::SortKey) -> Bind<SortKey> {
         let expr = self.checked(&key.expr)?;
+        // The stored integers have the same order, and the database can use an index for them.
+        let expr = self.stored_side(&expr).map_or(expr, |(raw, _)| raw);
         if expr.is_literal() {
             return self.fail(
                 key.expr.span,
@@ -646,6 +703,10 @@ impl Binder {
                         format!("'between' cannot compare a {} with a range from {} to {}.", i.ty, l.ty, h.ty);
                     return self.mismatch(span, message);
                 }
+                let stored = self
+                    .stored_side(&i)
+                    .and_then(|(raw, unit)| Some((raw, bound(&l, unit, true)?, bound(&h, unit, false)?)));
+                let (i, l, h) = stored.unwrap_or((i, l, h));
                 let inside = ExprKind::Between { item: boxed(i), low: boxed(l), high: boxed(h) };
                 if !negated {
                     (inside, Bool)
@@ -683,7 +744,9 @@ impl Binder {
             if !same || !matches!(left.ty, Long | Real | DateTime | Timespan) {
                 return self.mismatch(span, format!("Cannot compare the order of a {} and a {}.", types.0, types.1));
             }
-            return Ok(Expr::new(ExprKind::Compare { op, left: boxed(left), right: boxed(right) }, Bool));
+            let stored = self.stored_compare(op, &left, &right);
+            let kind = stored.unwrap_or_else(|| ExprKind::Compare { op, left: boxed(left), right: boxed(right) });
+            return Ok(Expr::new(kind, Bool));
         }
         let Some((op, symbol)) = arith else {
             let ignore_case = matches!(op, B::EqIgnoreCase | B::NeIgnoreCase);
@@ -697,7 +760,9 @@ impl Binder {
                 (left, right)
             };
             let negated = matches!(op, B::Ne | B::NeIgnoreCase);
-            return Ok(Expr::new(ExprKind::Equal { left: boxed(left), right: boxed(right), negated }, Bool));
+            let stored = self.stored_equal(&left, &right, negated);
+            let kind = stored.unwrap_or_else(|| ExprKind::Equal { left: boxed(left), right: boxed(right), negated });
+            return Ok(Expr::new(kind, Bool));
         };
         let ty = left.ty;
         let kind = match (op, left.ty, right.ty) {

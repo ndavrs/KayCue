@@ -165,6 +165,13 @@ pub(crate) enum ExprKind {
         value: Box<Expr>,
         unit: TimeUnit,
     },
+    /// A datetime's microseconds since 1970-01-01, divided by the unit, as a `long`. Rounds down,
+    /// or up if `round_up`.
+    ToUnits {
+        value: Box<Expr>,
+        unit: TimeUnit,
+        round_up: bool,
+    },
     /// Adds a timespan to a datetime.
     AddTime {
         time: Box<Expr>,
@@ -225,6 +232,7 @@ impl Expr {
             }
             ExprKind::ToReal(e) => checked(e),
             ExprKind::FromUnits { value, .. } => repeat(&[(6, value.cost)]),
+            ExprKind::ToUnits { value, .. } => repeat(&[(2, checked(value))]),
             ExprKind::FoldCase { text, .. } => text.cost.saturating_add(26),
             ExprKind::Not(e)
             | ExprKind::IsNull(e)
@@ -264,5 +272,18 @@ impl Expr {
 
     pub fn is_literal(&self) -> bool {
         matches!(self.kind, ExprKind::Literal(_))
+    }
+
+    /// Whether this is a time calculation that uses no columns, so that its value is the same for
+    /// every row. Other expressions without columns also give false.
+    pub fn is_constant_time(&self) -> bool {
+        match &self.kind {
+            ExprKind::Literal(_) | ExprKind::Now => true,
+            ExprKind::Negate(e) => e.is_constant_time(),
+            ExprKind::AddTime { time: left, span: right }
+            | ExprKind::TimeBetween { left, right }
+            | ExprKind::Arith { left, right, .. } => left.is_constant_time() && right.is_constant_time(),
+            _ => false,
+        }
     }
 }

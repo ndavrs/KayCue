@@ -26,3 +26,7 @@ Events | where name == "tab\t\u00e9\ud83d\ude00'" and id == 0xFF;
 Calls
 Calls | project ts, started, d, us
 Calls | extend e = ts + d, f = started - ts | where isnull(d)
+Calls | where ts > datetime(2024-01-01) and ts <= ago(1h) and d >= 1s and d < 1500ms
+Calls | where ts between (datetime(2024-01-01) .. 1d) and ts == datetime(2024-01-01) and ts != datetime(2024-01-01 00:00:00.0005)
+Calls | top 5 by ts
+Calls | summarize by ts | where ts > datetime(2024-01-01)
