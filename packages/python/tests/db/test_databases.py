@@ -116,7 +116,7 @@ def test_text_arrives_unchanged(db: database.Database, text: str) -> None:
 def test_json(db: database.Database) -> None:
     db.run(f"ALTER TABLE {TABLE} ADD COLUMN j json", ())
     db.run(f"""UPDATE {TABLE} SET j = '{{"é k": "😀", "n": [5, 1.5, 7]}}' WHERE id = 1""", ())
-    [row] = run(db, "J | where tolong(j.n[0]) == 5 and tostring(j['é k']) == '😀' | project s = tostring(j['é k']), n = tolong(j.n[-1]), j")
+    [row] = run(db, "J | where tolong(j.n[0]) == 5 and j['é k'] == '😀' | project s = tostring(j['é k']), n = tolong(j.n[-1]), j")
     assert row["s"] == "😀"
     assert row["n"] == 7
     assert isinstance(row["j"], str)

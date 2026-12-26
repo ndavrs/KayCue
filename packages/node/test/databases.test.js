@@ -43,7 +43,7 @@ for (const [name, variable] of [["SQLite", null], ["Postgres", "KAYCUE_POSTGRES_
 
       await statement("ALTER TABLE kaycue_node_test ADD COLUMN j json");
       await statement(`UPDATE kaycue_node_test SET j = '{"é k": "😀", "n": [5, 1.5, 7]}' WHERE id = 1`);
-      const [json, ...others] = await run("J | where tolong(j.n[0]) == 5 and tostring(j['é k']) == '😀' | project s = tostring(j['é k']), n = tolong(j.n[-1]), j");
+      const [json, ...others] = await run("J | where tolong(j.n[0]) == 5 and j['é k'] == '😀' | project s = tostring(j['é k']), n = tolong(j.n[-1]), j");
       assert.deepEqual([json.s, Number(json.n), JSON.parse(json.j), others], ["😀", 7, { "é k": "😀", n: [5, 1.5, 7] }, []]);
 
       const [row] = await run("T | where id == 1 | extend day = bin(ts, 1d)");

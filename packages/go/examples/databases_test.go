@@ -110,7 +110,7 @@ func checkQueries(t *testing.T, user *kaycue.UserQueries, dialect kaycue.Dialect
 		}
 	}
 
-	found := run("J | where tolong(j.n[0]) == 5 and tostring(j['é k']) == '😀' | project s = tostring(j['é k']), n = tolong(j.n[-1]), j")
+	found := run("J | where tolong(j.n[0]) == 5 and j['é k'] == '😀' | project s = tostring(j['é k']), n = tolong(j.n[-1]), j")
 	var s, j string
 	var n int64
 	if !found.Next() {

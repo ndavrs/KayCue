@@ -121,7 +121,7 @@ class DatabasesTest {
     }
 
     private void checkJson(Database db) throws Exception {
-        CompiledQuery query = user.compile("J | where tolong(j.n[0]) == 5 and tostring(j['é k']) == '😀' | project s = tostring(j['é k']), n = tolong(j.n[-1]), j", db.dialect());
+        CompiledQuery query = user.compile("J | where tolong(j.n[0]) == 5 and j['é k'] == '😀' | project s = tostring(j['é k']), n = tolong(j.n[-1]), j", db.dialect());
         try (PreparedStatement statement = query.prepare(db.connection()); ResultSet row = statement.executeQuery()) {
             assertTrue(row.next());
             assertEquals("😀", row.getString("s"));

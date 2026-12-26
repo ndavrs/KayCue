@@ -123,7 +123,7 @@ class DatabasesTest < Minitest::Test
   def check_json
     @db.execute("ALTER TABLE kaycue_ruby_test ADD COLUMN j json")
     @db.execute(%q(UPDATE kaycue_ruby_test SET j = '{"é k": "😀", "n": [5, 1.5, 7]}' WHERE id = 1))
-    row, *others = run_kql("J | where tolong(j.n[0]) == 5 and tostring(j['é k']) == '😀' | project s = tostring(j['é k']), n = tolong(j.n[-1]), j")
+    row, *others = run_kql("J | where tolong(j.n[0]) == 5 and j['é k'] == '😀' | project s = tostring(j['é k']), n = tolong(j.n[-1]), j")
     assert_equal ["😀", 7, []], [row["s"], row["n"], others]
     assert_equal({ "é k" => "😀", "n" => [5, 1.5, 7] }, JSON.parse(row["j"]))
   end

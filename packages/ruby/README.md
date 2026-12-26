@@ -153,9 +153,10 @@ Some comparisons cannot use an index: `string` and `real` columns on MySQL, and 
 Users read the parts of a `dynamic` column with paths, and convert them with `tostring()`, `tolong()`, `toreal()`, or `tobool()`:
 
 ```kusto
-Events | where tostring(input.command) contains 'ls' and tolong(input['exit code']) > 0 | project input.args[0]
+Events | where input.command contains 'ls' and tolong(input['exit code']) > 0 | project input.args[0]
 ```
 
+- Comparing a part with text or a Boolean, such as `input.kind == 'x'`, and text operators such as `contains` need no conversion. Text that looks like a number, a date, or another JSON value does, for example `tostring(input.code) == '5'`.
 - A part that does not exist is null, and so is a value that cannot be converted.
 - A `dynamic` result is JSON text. Every database returns the same JSON value, but the order of the keys, the spaces, and the form of some numbers differ.
 - An object must not contain a key twice, because the databases read different values then.
