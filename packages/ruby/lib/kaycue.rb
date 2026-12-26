@@ -54,7 +54,10 @@ module KayCue
     #   names must match the database exactly. A datetime or timespan that the database stores as an
     #   integer needs a hash with its unit: seconds, milliseconds, or microseconds. For a datetime, the
     #   number counts from 1970-01-01 UTC. The hash can also have a `source`, which is the column's
-    #   name in the database. Access rules always use the KQL name.
+    #   name in the database. Access rules always use the KQL name. For a dynamic column, it can have
+    #   `paths`, which lists paths that the values usually have and their types, such as
+    #   `{ "exit.code" => :long, "items[0].id" => :long }`. An index stands for every element. This only
+    #   helps `complete` and `hover`, and changes no query.
     # - `source` is the name in the database, such as `["public", "events"]`. The default is the
     #   table's KQL name.
     #

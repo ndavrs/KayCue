@@ -25,15 +25,21 @@ module KayCue
       end
     end
 
-    # A column is the name of its type, or a hash that can also have a unit and a source.
+    # A column is the name of its type, or a hash that can also have a unit, a source, and known paths.
     def column(name, column, what)
       return [name, name_text(column, what)] unless Hash === column
 
-      column = options(column, %w[type unit source], what)
+      column = options(column, %w[type unit source paths], what)
       type = name_text(column.delete("type"), "#{what}: 'type'")
       return [name, type] if column.empty?
 
-      [name, type, column.to_h { |option, value| [option, name_text(value, "#{what}: '#{option}'")] }]
+      [name, type, column.to_h { |option, value| [option, column_option(option, value, "#{what}: '#{option}'")] }]
+    end
+
+    def column_option(option, value, what)
+      return name_text(value, what) unless option == "paths"
+
+      entries(value, what).map { |path, type| [path, name_text(type, "#{what}: the type of '#{path}'")] }
     end
 
     def access(tables)

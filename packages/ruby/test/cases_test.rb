@@ -13,8 +13,10 @@ class CasesTest < Minitest::Test
     KayCue::Schema.new(tables: tables.to_h { |t| [t["name"], { source: t["source"], columns: columns(t["columns"]) }] })
   end
 
+  def self.column_options(options) = options.to_h { |key, value| [key, key == "paths" ? value.to_h : value] }
+
   def self.columns(columns)
-    columns.to_h { |name, type, options| [name, options ? { "type" => type, **options } : type] }
+    columns.to_h { |name, type, options| [name, options ? { "type" => type, **column_options(options) } : type] }
   end
 
   SHARED = schema(FILE["tables"])
