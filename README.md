@@ -25,7 +25,7 @@ For a Rust example, the supported column types, and what the application must do
 
 - Operators: `where`, `project`, `extend`, `summarize`, `sort`, `top`, `take`, `count`, and `distinct`.
 - Aggregates: `count`, `countif`, `dcount`, `sum`, `avg`, `min`, and `max`.
-- Functions: `ago`, `bin`, `coalesce`, `iff`, `isempty`, `isnotempty`, `isnotnull`, `isnull`, `not`, `now`, `strcat`, and `strlen`.
+- Functions: `ago`, `bin`, `coalesce`, `iff`, `isempty`, `isnotempty`, `isnotnull`, `isnull`, `not`, `now`, `strcat`, `strlen`, `tobool`, `todouble`, `tolong`, `toreal`, and `tostring`. The last five convert the parts of a JSON column, such as `tolong(input.exit.code)`.
 
 Any other KQL feature produces an error that names the feature.
 

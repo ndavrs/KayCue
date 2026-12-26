@@ -13,7 +13,7 @@ use crate::plan::*;
 use crate::types::{ScalarType, Value};
 
 /// Makes the query fail with "integer overflow". SQLite has no direct way to raise an error.
-const FAIL: &str = "abs(-9223372036854775807 - 1)";
+pub(super) const FAIL: &str = "abs(-9223372036854775807 - 1)";
 
 /// Writes the steps as a chain of common table expressions, each reading the one before.
 pub(super) fn chain(scan: String, parts: Vec<Part>, uses_clock: bool) -> (String, Vec<Value>) {
@@ -64,6 +64,8 @@ pub(super) fn scan_column(name: &str, ty: ScalarType) -> String {
         // The column may have been declared to ignore case.
         ScalarType::String => format!("{name} COLLATE BINARY"),
         ScalarType::DateTime => parse_micros(name),
+        // This also makes the query fail if the text is not JSON.
+        ScalarType::Dynamic => format!("NULLIF(json({name}), 'null')"),
         _ => name.to_owned(),
     }
 }

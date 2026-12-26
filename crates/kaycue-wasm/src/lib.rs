@@ -191,6 +191,7 @@ fn parse_type(name: &str) -> Option<ScalarType> {
         "string" => ScalarType::String,
         "datetime" => ScalarType::DateTime,
         "timespan" => ScalarType::Timespan,
+        "dynamic" => ScalarType::Dynamic,
         _ => return None,
     })
 }
@@ -212,7 +213,7 @@ fn build_schema(tables: &[TableConfig]) -> Result<Schema, String> {
             let (name, ty) = (column.name(), column.type_name());
             let ty = parse_type(ty).ok_or_else(|| {
                 format!(
-                    "Table '{}': Column '{name}' has the unknown type '{ty}'. Use bool, long, real, string, datetime, or timespan.",
+                    "Table '{}': Column '{name}' has the unknown type '{ty}'. Use bool, long, real, string, datetime, timespan, or dynamic.",
                     config.name
                 )
             })?;

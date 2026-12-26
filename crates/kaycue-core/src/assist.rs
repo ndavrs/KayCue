@@ -125,6 +125,9 @@ pub(crate) fn complete(text: &str, offset: usize, schema: &Schema, policy: &Acce
             _ => {}
         }
     }
+    if tokens.last().is_some_and(|t| t.is(".")) {
+        return nothing(replace);
+    }
     let items = match tokens.iter().rposition(|t| t.is("|")) {
         None if tokens.is_empty() => visible_tables(schema, policy)
             .map(|t| CompletionItem {
@@ -232,12 +235,31 @@ fn comparisons(tokens: &[Token], scope: &Scope) -> Vec<CompletionItem> {
                 "!endswith_cs",
             ]))
             .collect(),
+        // A dynamic value must be converted before it can be compared.
+        Some(ScalarType::Dynamic) => Vec::new(),
         Some(ScalarType::Bool) => words(&["and", "or", "==", "!="]).collect(),
         Some(_) => words(&["==", "!=", "<", "<=", ">", ">="])
             .chain(word_operators().filter(|e| e.label == "in" || e.label == "between"))
             .chain(words(&["!in", "!between"]))
             .collect(),
         None => words(&["and", "or"]).collect(),
+    }
+}
+
+/// Whether this name is a key inside a dynamic value, such as `b` in `a.b` and `a['b']`.
+fn is_path_key(tokens: &[Token], index: usize) -> bool {
+    let Some(before) = index.checked_sub(1).map(|i| &tokens[i]) else { return false };
+    match (&before.tok, &tokens[index].tok) {
+        (Tok::Punct("."), _) => true,
+        (Tok::Punct("]"), Tok::Ident { quoted: true, .. }) => true,
+        (Tok::Ident { name, quoted }, Tok::Ident { quoted: true, .. }) => {
+            let keyword = !quoted
+                && (matches!(name.as_str(), "and" | "or" | "by")
+                    || catalog::is_comparison_word(name)
+                    || catalog::find(catalog::OPERATORS, name).is_some());
+            !keyword
+        }
+        _ => false,
     }
 }
 
@@ -259,6 +281,9 @@ pub(crate) fn hover(text: &str, offset: usize, schema: &Schema, policy: &AccessP
         Tok::Bang(word) => return catalog::find(catalog::comparison_words(), word).map(describe),
         _ => return None,
     };
+    if is_path_key(&tokens, index) {
+        return None;
+    }
     let pipes = tokens[..index].iter().filter(|t| t.is("|")).count();
     if pipes == 0 {
         let table = visible_tables(schema, policy).find(|t| index == 0 && t.name == *name)?;

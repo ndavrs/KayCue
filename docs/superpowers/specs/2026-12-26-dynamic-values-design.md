@@ -1,30 +1,34 @@
 # JSON values (`dynamic`)
 
-Date: 2026-12-26 · Status: draft, waiting for the four decisions below
+Date: 2026-12-26 · Status: implemented except for implicit conversion and known paths, to be reviewed in the pull request
 
 ## Goal
 
 Users can query JSON columns with KQL paths and conversions, with the same results on Postgres, MySQL, and
-SQLite. Example: `Events | where input.command == 'ls' and tolong(input.exit['code']) > 0`.
+SQLite. Example: `Events | where tostring(input.command) == 'ls' and tolong(input.exit['code']) > 0`.
 
-## Decisions for the owner
+## Decisions
 
-1. **How do we learn what Kusto returns?** `tools/kql-conformance` checks names and types only. It never runs a
-   query, so it cannot answer questions such as "what is `tolong(dynamic("1.5"))`?".
-   *Recommendation:* run Microsoft's free Kusto emulator (`kustainer-linux`) once, and commit its answers as a
-   test file. CI then does not need the emulator. The emulator requires accepting Microsoft's license, so the
-   owner must agree to that first. Without it, we can accept only what Microsoft's documentation states.
-2. **`tostring()` of an object or array.** Exact text is impossible, because `jsonb` and MySQL `JSON` do not
-   store the original key order, spaces, or number format. Kusto does not promise a key order either. Whether a
-   value is an object is known only while the query runs, so it cannot be rejected earlier.
-   *Recommendation:* the query fails in the database, like an integer overflow. The alternative is null, which
-   hides the problem. The disadvantage is that one row with an object fails the query, so users must select a
-   scalar path. `tostring(input) contains 'x'` as a search over a whole document therefore does not work.
-3. **Duplicate keys.** For `{"a":1,"a":2}`, `jsonb` and MySQL return 2, and SQLite returns 1.
-   *Recommendation:* document that objects must not have duplicate keys. Matching the others on SQLite would
-   need one subquery for each path segment, and would prevent the use of expression indexes.
-4. **Hints for known paths** (autocomplete) can be in the first release or a later one.
-   *Recommendation:* later. They change the API of all seven wrappers, but they do not affect results.
+1. **Source of Kusto's behavior.** Only Microsoft's public documentation and the MIT-licensed analyzer in
+   `tools/kql-conformance` are used. The Kusto emulator was rejected, because its license forbids commercial,
+   non-profit, and revenue-generating use. **Do not run the emulator for this project.**
+2. **A case that the documentation does not define makes the query fail.** Whether a value is such a case is known
+   only while the query runs, so it cannot be rejected earlier.
+3. **`tostring()` of an object or array fails.** Exact text is impossible, because `jsonb` and MySQL do not store the
+   original form, and the documentation says that Kusto does not preserve the order of keys either.
+4. **Duplicate keys** in an object are documented as unsupported.
+5. **Known paths** come later.
+
+## What the documentation says
+
+From `learn.microsoft.com/kusto/query`:
+
+- `tostring(null)` is an empty string. A conversion that is not successful gives null.
+- `tolong("123")` is 123, `toreal("123.4")` is 123.4, `tobool("true")` is true, and `tobool(1)` and `tobool(123)` are true.
+- `parse_json` shows `118.0` as `118`, so a whole number has no fraction in text.
+- `arr[-1]` is the last element. `isnull` is false for `""`, `[]`, and `{}`, and `isempty` is false for `[]` and `{}`.
+- It does not define `tolong(1.5)`, `tolong("+5")`, `tolong(true)`, `tobool("True")`, or the text of a number with an
+  exponent.
 
 ## What was measured
 
@@ -88,46 +92,52 @@ Therefore, every cast needs a guard that KayCue writes itself. No built-in cast 
 - A key works only on an object, and an index only on an array. Everything else gives null. Postgres and MySQL
   need a type test before each index, because they accept an index on a scalar.
 - Keys and indexes are bound parameters, like all values.
-- Limits: 16 segments, and 256 bytes for each key. A key cannot contain a NUL character.
+- Limits: 16 parts, and 256 bytes for each key. A key cannot be empty, and it cannot contain a double quote, a
+  backslash, or a control character, because SQLite versions differ in how they read these.
+- Postgres uses a `jsonpath` in strict mode, which follows these rules by itself.
 
 ### Conversions
 
 `tostring`, `tolong`, `toreal`, `todouble`, and `tobool` accept a `dynamic` or a value that already has the target
-type. Conversions between other types, such as `tostring(ts)`, stay rejected in this version. `toint` stays
-rejected, because KayCue has no 32-bit type.
+type. Conversions between other types, such as `tostring(ts)`, stay rejected in this version.
 
-| From JSON | `tostring` | `tolong` | `toreal` | `tobool` |
+A number whose value is whole, such as `1.0` or `1e3`, counts as an integer, because `jsonb` does not store how it
+was written. "Fails" means that the query fails.
+
+| JSON | `tostring` | `tolong` | `toreal` | `tobool` |
 |---|---|---|---|---|
-| string | its text | integer text only | number text only | from the reference file |
-| integer in range | its digits | itself | itself | from the reference file |
-| other number | shortest form, see below | from the reference file | itself, or null if too large | from the reference file |
-| Boolean | from the reference file | from the reference file | from the reference file | itself |
-| object, array | the query fails | null | null | null |
-| null | from the reference file | null | null | null |
+| null, or missing | empty | null | null | null |
+| integer that fits in 64 bits | its digits | itself | itself | false for 0, otherwise true |
+| larger integer | fails | null | nearest real | true |
+| fraction | up to 15 digits without an exponent, otherwise fails | fails | itself | fails |
+| `true`, `false` | `true`, `false` | fails | fails | itself |
+| text with only digits, or `-` and digits | itself | the number, or null if it does not fit | the number | fails |
+| text of another JSON number, such as `1.5` | itself | fails | the number, or fails if it is too large | fails |
+| text with an unusual number: `+5`, ` 5 `, `5.`, `.5`, `0x1F` | itself | fails | fails | fails |
+| text `NaN`, `inf`, `-Infinity` | itself | null | fails | null |
+| text `true`, `false` | itself | null | null | true, false |
+| text such as `True` or `true ` | itself | null | null | fails |
+| other text | itself | null | null | null |
+| object, array | fails | null | null | null |
 
-- "From the reference file" means that the answer comes from decision 1. A cell without evidence makes the query
-  fail or rejects the conversion. It is never a guess.
-- KayCue defines the accepted number text itself: ASCII digits with an optional sign, and for reals an optional
-  fraction and exponent. It tests this with string functions before it casts.
-- A real needs the same shortest text on each database. SQLite prints 15 digits in some versions and 17 in
-  others, so it needs an explicit round-trip test. If a spike cannot make all three match Kusto, `tostring()` of a
-  number that is not an integer fails.
+Beyond 2^53, MySQL and SQLite cannot tell whether a number written as a fraction or with an exponent is exact.
+They fail there, and Postgres can return a result.
 
 ### Implicit conversion
 
-Operators accept what Kusto's analyzer accepts in the table above, but only if the reference file shows the
-result for every JSON type. The remaining ones are rejected, and the error names the function:
-`Convert the dynamic value first, for example tolong(j.a).`
+Not in this version. Every operator on a dynamic value is rejected, and the error names the function:
+`Convert this dynamic value with tolong() first.` Kusto's analyzer accepts some of them, but the documentation does
+not say how a comparison treats a value of another type. Only `value.key == "text"` appears in it. Accepting
+an operator later does not break any query.
 
-These are rejected although Kusto accepts them, because databases compare JSON values differently: `top` by a
-dynamic value, `dcount(j.a)`, `j.a == k.a`, and `j.a + k.a`. `summarize by`, `distinct`, and `sort` reject a dynamic
-value with a hint to use `tostring()`. `distinct *` on a table with a visible dynamic column gives the same error.
+`summarize by`, `distinct`, `sort`, `top`, and `dcount` reject a dynamic value with a hint to use `tostring()`. This
+includes `distinct *` on a table with a visible dynamic column.
 
 ### Other functions
 
 - `isnull`, `isnotnull`, `isempty`, and `isnotempty` accept dynamic values. `isempty` is true for null and `""`.
 - `coalesce` and `iff` accept dynamic values if all results are dynamic.
-- Text operators, `strlen`, and `strcat` accept `tostring(...)`. A bare dynamic value follows the implicit rules.
+- Text operators, `strlen`, and `strcat` accept `tostring(...)`, and not a bare dynamic value.
 - `parse_json` and `todynamic` stay rejected. Postgres fails on invalid JSON, and Kusto does not. Versions before
   Postgres 16 have no test for valid JSON.
 
@@ -144,6 +154,8 @@ A scalar path such as `project x = input.command` also returns JSON text, so a s
 removes them. The documentation lists all of this.
 
 ### Known paths (hints)
+
+Not in this version.
 
 A dynamic column can declare paths and their types. Autocomplete suggests them after `input.`, and hover shows the
 type. A declared path changes neither the type of an expression nor the validity of a query. The paths of a hidden

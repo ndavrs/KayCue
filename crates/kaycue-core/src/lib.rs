@@ -39,6 +39,7 @@
 //! | `DateTime` | `timestamptz`, or `timestamp` and `date` holding UTC | `TIMESTAMP`, or `DATETIME` holding UTC | `TEXT` holding ISO 8601 |
 //! | `DateTime` with [`Storage::Integer`] | any signed integer type, counting from 1970-01-01 UTC | the same | the same |
 //! | `Timespan`, always with [`Storage::Integer`] | any signed integer type | the same | the same |
+//! | `Dynamic` | `jsonb`, `json` | `JSON` | `TEXT` holding JSON |
 //!
 //! SQLite does not enforce column types, so its columns must really hold the declared type. It
 //! returns datetimes as text such as `2024-01-31T10:30:00.000000Z`. A stored datetime that is not
@@ -51,6 +52,23 @@
 //!
 //! [`Column::source`] gives a column another name in the database. Queries, results, messages about
 //! queries, and the [`AccessPolicy`] use only the KQL name.
+//!
+//! # JSON
+//!
+//! Users read the parts of a `dynamic` column with paths such as `input.a['b c'][0]`, and convert them
+//! with `tostring()`, `tolong()`, `toreal()`, and `tobool()`. SQLite needs version 3.38 for this.
+//!
+//! - A dynamic result is JSON text. Every database returns the same JSON value, but not the same text:
+//!   `jsonb` and MySQL sort the keys, remove duplicates, add spaces, and can write a number in another
+//!   form, such as `1.1` for `1.10`. MySQL and SQLite round numbers with more than about 17 digits.
+//! - Objects must not contain a key twice. Postgres and MySQL use the last value, and SQLite the first.
+//! - SQLite versions before 3.45 do not find a key that the JSON text writes with an escape, such as
+//!   `\u00e9` for `é`.
+//! - The conversions follow Microsoft's documentation. Where it does not define a result, the query
+//!   fails, because any result could be wrong. Examples are `tolong()` of `1.5` or of the text `"+5"`, and
+//!   `tostring()` of an object, an array, or a number with more than 15 digits. Kusto does not
+//!   guarantee the order of keys either, so the text of an object cannot be matched. The error is an
+//!   integer overflow on MySQL and SQLite, because they have no better way to report one.
 //!
 //! # Differences from Kusto
 //!

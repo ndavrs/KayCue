@@ -25,6 +25,7 @@ pub fn schema() -> Schema {
                     .stored_as(Storage::Integer(TimeUnit::Milliseconds))
                     .source("duration_ms"),
             ),
+        Table::new("Docs").source(["app", "docs"]).column("id", ScalarType::Long).column("input", ScalarType::Dynamic),
         Table::new("Secrets").column("key", ScalarType::String),
     ])
     .unwrap()
@@ -35,5 +36,6 @@ pub fn policy() -> AccessPolicy {
         .allow_rows("Events", RowFilter::equals("tenant", 42))
         .hide_column("Events", "tenant")
         .allow_all_rows("Calls")
+        .allow_all_rows("Docs")
         .allow_rows("Renamed", RowFilter::equals("count", 1))
 }

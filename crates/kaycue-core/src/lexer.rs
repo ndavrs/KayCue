@@ -50,8 +50,9 @@ pub(crate) struct Lexed {
 }
 
 // Longer operators come first so that they win.
-const PUNCTUATION: [&str; 22] = [
-    "==", "!=", "=~", "!~", "<=", ">=", "..", "|", "(", ")", ",", "=", "<", ">", "+", "-", "*", "/", "%", ";", "[", "]",
+const PUNCTUATION: [&str; 23] = [
+    "==", "!=", "=~", "!~", "<=", ">=", "..", ".", "|", "(", ")", ",", "=", "<", ">", "+", "-", "*", "/", "%", ";",
+    "[", "]",
 ];
 
 fn is_ident_start(b: u8) -> bool {

@@ -85,6 +85,15 @@ pub(crate) const FUNCTIONS: &[Entry] = &[
     entry("not", "not(condition) -> bool", "Reverses a condition."),
     entry("now", "now() -> datetime", "The current UTC time, which is the same throughout one query."),
     entry("strcat", "strcat(text, text, ...) -> string", "Joins strings. A null counts as an empty string."),
+    entry("tobool", "tobool(dynamic) -> bool", "Converts a JSON value. The result is null if it is not a Boolean."),
+    entry("todouble", "todouble(dynamic) -> real", "The same as toreal()."),
+    entry("tolong", "tolong(dynamic) -> long", "Converts a JSON value. The result is null if it is not an integer."),
+    entry("toreal", "toreal(dynamic) -> real", "Converts a JSON value. The result is null if it is not a number."),
+    entry(
+        "tostring",
+        "tostring(dynamic) -> string",
+        "Converts a JSON value to text. Null gives an empty string. An object or array makes the query fail.",
+    ),
     entry("strlen", "strlen(text) -> long", "The number of characters in the string."),
 ];
 
@@ -109,11 +118,11 @@ pub(crate) fn unsupported_function(name: &str) -> Option<&'static str> {
         }
         "percentile" | "percentiles" | "stdev" | "variance" | "arg_max" | "arg_min" | "make_list" | "make_set"
         | "take_any" | "any" | "startofday" | "startofweek" | "startofmonth" | "startofyear" | "endofday"
-        | "format_datetime" | "datetime_part" | "datetime_diff" | "datetime_add" | "tostring" | "tolong" | "toint"
-        | "toreal" | "todouble" | "todatetime" | "tobool" | "totimespan" | "substring" | "split" | "extract"
-        | "replace_string" | "replace_regex" | "trim" | "indexof" | "case" | "round" | "floor" | "ceiling" | "abs"
-        | "sqrt" | "pow" | "log" | "exp" | "parse_json" | "dynamic" | "int" | "long" | "real" | "double"
-        | "decimal" | "guid" | "bool" | "hash" => "",
+        | "format_datetime" | "datetime_part" | "datetime_diff" | "datetime_add" | "toint" | "todatetime"
+        | "toboolean" | "totimespan" | "substring" | "split" | "extract" | "replace_string" | "replace_regex"
+        | "trim" | "indexof" | "case" | "round" | "floor" | "ceiling" | "abs" | "sqrt" | "pow" | "log" | "exp"
+        | "parse_json" | "todynamic" | "dynamic" | "int" | "long" | "real" | "double" | "decimal" | "guid" | "bool"
+        | "hash" => "",
         _ => return None,
     })
 }
@@ -156,6 +165,55 @@ pub(crate) fn comparison_words() -> &'static [Entry] {
 
 pub(crate) fn find<'a>(entries: &'a [Entry], name: &str) -> Option<&'a Entry> {
     entries.iter().find(|e| e.name == name)
+}
+
+/// Words that Kusto does not accept after the dot in `value.key`. They need `value['key']`.
+pub(crate) fn needs_quotes_after_dot(name: &str) -> bool {
+    matches!(
+        name,
+        "and"
+            | "or"
+            | "in"
+            | "between"
+            | "contains"
+            | "by"
+            | "asc"
+            | "desc"
+            | "true"
+            | "false"
+            | "null"
+            | "datetime"
+            | "date"
+            | "timespan"
+            | "time"
+            | "where"
+            | "project"
+            | "has"
+            | "has_any"
+            | "startswith"
+            | "endswith"
+            | "union"
+            | "of"
+            | "to"
+            | "first"
+            | "last"
+            | "materialize"
+            | "print"
+            | "invoke"
+            | "as"
+            | "search"
+            | "find"
+            | "sample"
+            | "dynamic"
+            | "long"
+            | "int"
+            | "real"
+            | "string"
+            | "decimal"
+            | "double"
+            | "set"
+            | "title"
+    ) || is_comparison_word(name)
 }
 
 fn is_reserved(name: &str) -> bool {

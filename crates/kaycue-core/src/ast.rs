@@ -106,9 +106,22 @@ pub(crate) enum TextOp {
     EndsWith,
 }
 
+/// One step from a JSON value to a value inside it.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum PathStep {
+    Key(String),
+    /// Counts from the end of the array if it is negative: -1 is the last element.
+    Index(i64),
+}
+
 #[derive(Debug)]
 pub(crate) enum ExprKind {
     Name(String),
+    /// The base is always a name.
+    Path {
+        base: Box<Expr>,
+        steps: Vec<PathStep>,
+    },
     Literal(Literal),
     Negate(Box<Expr>),
     Binary {

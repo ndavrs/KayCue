@@ -47,7 +47,7 @@ Any request can also return `{"configError": "..."}`. This means that the applic
 
 ### Fields
 
-- **`tables`** is a list of `{"name", "source", "columns"}`. `source` is the name in the database, as a list of parts. `columns` is a list of `[name, type]` or `[name, type, options]`, in order. The types are `bool`, `long`, `real`, `string`, `datetime`, and `timespan`.
+- **`tables`** is a list of `{"name", "source", "columns"}`. `source` is the name in the database, as a list of parts. `columns` is a list of `[name, type]` or `[name, type, options]`, in order. The types are `bool`, `long`, `real`, `string`, `datetime`, `timespan`, and `dynamic`, which is a JSON column.
   - The options are an object with `unit`, `source`, or both.
   - `"unit": "milliseconds"` means that the database stores the column as an integer number of units. For a `datetime`, the count starts at 1970-01-01 UTC. The units are `seconds`, `milliseconds`, and `microseconds`. Only `datetime` and `timespan` columns can have a unit, and `timespan` columns must have one.
   - `"source": "duration_ms"` is the name of the column in the database, if it differs from the KQL name. Access rules and responses use only the KQL name. Two columns of a table cannot have the same source.
@@ -59,7 +59,7 @@ Any request can also return `{"configError": "..."}`. This means that the applic
 - **`maxRows`** is a whole number, or null for no limit.
 - **`dialect`** is `postgres`, `mysql`, or `sqlite`.
 - **`params`** contains Booleans, strings, and numbers for `real` values. Integers are `{"bigInt": "42"}`, because many JSON parsers lose digits of large numbers.
-- **`columns`** in a response is a list of `{"name", "type"}`. A `timespan` is always a whole number of microseconds, whatever the unit of the column.
+- **`columns`** in a response is a list of `{"name", "type"}`. A `timespan` is always a whole number of microseconds, whatever the unit of the column. A `dynamic` is JSON text, and a wrapper must not promise its exact form, because the databases write it differently.
 - **`diagnostics`** is a list of `{"code", "message", "span"}`.
 - **Positions** (`offset`, `span`, and `replace`) count UTF-16 units, like string indexes in JavaScript, Java, and C#. In a language that indexes strings differently, such as Go or Python, the wrapper must convert them.
 
