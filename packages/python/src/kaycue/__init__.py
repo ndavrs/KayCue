@@ -16,7 +16,9 @@ from ._api import (
     KayCue,
     KqlError,
     Span,
+    StoredColumn,
     TableDefinition,
+    TimeUnit,
     UserQueries,
 )
 from ._core import KayCueConfigError
@@ -39,7 +41,9 @@ __all__ = [
     "KayCueConfigError",
     "KqlError",
     "Span",
+    "StoredColumn",
     "TableDefinition",
+    "TimeUnit",
     "UserQueries",
     "from_utf16",
     "to_utf16",

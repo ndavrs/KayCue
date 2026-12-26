@@ -14,7 +14,7 @@ from typing import Any
 
 import pytest
 
-from kaycue import Column, KayCue, KayCueConfigError, KqlError, Span, from_utf16, to_utf16
+from kaycue import Column, KayCue, KayCueConfigError, KqlError, Span, StoredColumn, from_utf16, to_utf16
 
 kaycue = KayCue(
     tables={
@@ -269,6 +269,15 @@ def test_row_filters_accept_lists_and_common_mappings() -> None:
         {"T": {"columns": {"a": "integer"}}},
         {"T": {"columns": {"a": int}}},
         {"T": {"columns": {1: "long"}}},
+        {"T": {"columns": {"a": None}}},
+        {"T": {"columns": {"a": ("datetime", "seconds")}}},
+        {"T": {"columns": {"a": {}}}},
+        {"T": {"columns": {"a": {"unit": "seconds"}}}},
+        {"T": {"columns": {"a": {"type": "datetime", "units": "seconds"}}}},
+        {"T": {"columns": {"a": {"type": "datetime", "unit": None}}}},
+        {"T": {"columns": {"a": {"type": "datetime", "unit": 1000}}}},
+        {"T": {"columns": {"a": {"type": "datetime", "unit": "s"}}}},
+        {"T": {"columns": {"a": {"type": "timespan"}}}},
         {"T": {"columns": {"a": "long"}, "sorce": "t"}},
         {"T": {"columns": {"a": "long"}, "source": [1]}},
         {"T": {"columns": {"a": "long"}, "source": None}},
@@ -280,6 +289,17 @@ def test_row_filters_accept_lists_and_common_mappings() -> None:
 def test_rejects_an_invalid_schema(tables: Any) -> None:
     with pytest.raises(KayCueConfigError):
         KayCue(tables=tables)
+
+
+def test_reads_datetimes_and_timespans_that_are_stored_as_integers() -> None:
+    ts: StoredColumn = {"type": "datetime", "unit": "milliseconds"}
+    calls = KayCue(tables={"Calls": {"columns": {"id": "long", "ts": ts, "d": {"type": "timespan", "unit": "seconds"}}}})
+    ts["unit"] = "seconds"
+    query = calls.for_user(tables={"Calls": {"all_rows": True}}).compile(
+        "Calls | where ts > datetime(2024-01-01) and d > 1m", "sqlite"
+    )
+    assert query.params == (1704067200000, 60)
+    assert [c.type for c in query.columns] == ["long", "datetime", "timespan"]
 
 
 def test_rejects_arguments_of_the_wrong_type() -> None:
