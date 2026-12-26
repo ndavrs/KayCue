@@ -39,6 +39,9 @@ public enum ColumnType
     /// microseconds.
     /// </summary>
     TimeSpan,
+
+    /// <summary>A JSON value. Query results contain it as JSON text.</summary>
+    Dynamic,
 }
 
 /// <summary>The unit of a datetime or timespan that the database stores as an integer.</summary>
