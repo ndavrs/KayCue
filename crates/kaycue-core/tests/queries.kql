@@ -23,3 +23,6 @@ Events | distinct name, ok | count
 Events | distinct *
 Events | filter ['name'] == @"C:\x ""y""" // a comment
 Events | where name == "tab\t\u00e9\ud83d\ude00'" and id == 0xFF;
+Calls
+Calls | project ts, started, d, us
+Calls | extend e = ts + d, f = started - ts | where isnull(d)

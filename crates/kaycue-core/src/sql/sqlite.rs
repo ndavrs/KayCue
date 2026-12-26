@@ -8,7 +8,7 @@
 //! an overflow. Arithmetic therefore stays unchecked, and [`Writer::checked`] tests the type
 //! once, where the value is used for something else.
 
-use super::{Dialect, Part, Writer};
+use super::{datetime_range, Dialect, Part, Writer};
 use crate::plan::*;
 use crate::types::{ScalarType, Value};
 
@@ -157,6 +157,23 @@ impl Writer {
             // SQLite's lower() converts only ASCII letters.
             ExprKind::FoldCase { text, .. } => format!("lower({})", self.value(text)),
             ExprKind::ToReal(inner) => format!("CAST({} AS REAL)", self.checked(inner)),
+            ExprKind::FromUnits { value, unit } => {
+                // A column can hold a value of any type, whatever type it was declared with.
+                let (null, test, then) = (self.value(value), self.value(value), self.value(value));
+                let range = if e.ty == ScalarType::DateTime {
+                    let (low, high) = datetime_range(*unit);
+                    format!(" AND {} BETWEEN {low} AND {high}", self.value(value))
+                } else {
+                    String::new()
+                };
+                let integer = format!(
+                    "(CASE WHEN {null} IS NULL THEN NULL WHEN typeof({test}) = 'integer'{range} THEN {then} ELSE {FAIL} END)"
+                );
+                match unit.micros() {
+                    1 => integer,
+                    micros => format!("({integer} * {micros})"),
+                }
+            }
             ExprKind::Arith { op: ArithOp::Mod, left, right } => {
                 let (l, r) = (self.checked(left), self.checked(right));
                 let (l2, r2, r3) = (self.checked(left), self.checked(right), self.checked(right));

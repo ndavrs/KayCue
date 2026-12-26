@@ -5,7 +5,7 @@
 //! reject a plan, because a query that is valid on one database must be valid on all.
 
 pub(crate) use crate::ast::{Literal, TextOp};
-use crate::types::ScalarType;
+use crate::types::{ScalarType, TimeUnit};
 
 /// Identifies a column within one plan. Ids are never reused, so names cannot collide.
 pub(crate) type ColumnId = usize;
@@ -158,6 +158,13 @@ pub(crate) enum ExprKind {
         right: Box<Expr>,
     },
     ToReal(Box<Expr>),
+    /// The stored integer `value` times the unit, in microseconds. The type is `datetime` or
+    /// `timespan`. For a datetime, a value outside 0001-01-01 to 9999-12-31T23:59:59.999999
+    /// makes the query fail. On SQLite, a value that is not an integer makes the query fail.
+    FromUnits {
+        value: Box<Expr>,
+        unit: TimeUnit,
+    },
     /// Adds a timespan to a datetime.
     AddTime {
         time: Box<Expr>,
@@ -217,6 +224,7 @@ impl Expr {
                 condition.cost.saturating_add(then.cost).saturating_add(otherwise.cost)
             }
             ExprKind::ToReal(e) => checked(e),
+            ExprKind::FromUnits { value, .. } => repeat(&[(6, value.cost)]),
             ExprKind::FoldCase { text, .. } => text.cost.saturating_add(26),
             ExprKind::Not(e)
             | ExprKind::IsNull(e)
@@ -233,6 +241,8 @@ impl Expr {
                 | ExprKind::AddTime { .. }
                 | ExprKind::TimeBetween { .. }
                 | ExprKind::Bin { .. } => true,
+                // The range check of a datetime leaves no room for an overflow.
+                ExprKind::FromUnits { unit, .. } => ty == ScalarType::Timespan && unit.micros() > 1,
                 ExprKind::If { then, otherwise, .. } => then.may_overflow || otherwise.may_overflow,
                 ExprKind::Coalesce(items) => items.iter().any(|i| i.may_overflow),
                 _ => false,

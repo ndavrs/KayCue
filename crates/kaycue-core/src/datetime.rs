@@ -5,6 +5,10 @@
 //! that needs finer precision is rejected instead of being rounded.
 
 pub(crate) const MICROS_PER_SECOND: i64 = 1_000_000;
+/// 0001-01-01, in microseconds since 1970-01-01.
+pub(crate) const MIN_DATETIME: i64 = -62_135_596_800_000_000;
+/// 9999-12-31T23:59:59.999999, in microseconds since 1970-01-01.
+pub(crate) const MAX_DATETIME: i64 = 253_402_300_799_999_999;
 const MICROS_PER_DAY: i64 = 86_400 * MICROS_PER_SECOND;
 
 const TOO_PRECISE: &str =

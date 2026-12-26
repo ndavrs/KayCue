@@ -10,10 +10,15 @@ for (const file of ["bridge.min.js", "Kusto.Language.Bridge.min.js"]) {
 }
 const { KustoCode, GlobalState, Symbols } = Kusto.Language;
 
-const columns = { id: "Long", name: "String", ts: "DateTime", v: "Real", ok: "Bool" };
-const symbols = Object.entries(columns).map(([n, t]) => new Symbols.ColumnSymbol(n, Symbols.ScalarTypes[t]));
-const table = new Symbols.TableSymbol.$ctor5("Events", null, symbols, null);
-const globals = GlobalState.Default.WithDatabase(new Symbols.DatabaseSymbol.ctor("db", [table]));
+const tables = {
+  Events: { id: "Long", name: "String", ts: "DateTime", v: "Real", ok: "Bool" },
+  Calls: { id: "Long", ts: "DateTime", started: "DateTime", d: "TimeSpan", us: "TimeSpan" },
+};
+const symbols = Object.entries(tables).map(([table, columns]) => {
+  const list = Object.entries(columns).map(([n, t]) => new Symbols.ColumnSymbol(n, Symbols.ScalarTypes[t]));
+  return new Symbols.TableSymbol.$ctor5(table, null, list, null);
+});
+const globals = GlobalState.Default.WithDatabase(new Symbols.DatabaseSymbol.ctor("db", symbols));
 
 const list = (items) => Array.from({ length: items.Count }, (_, i) => items.getItem(i));
 

@@ -1,13 +1,13 @@
 //! Resolves names, applies the access policy, checks types, and builds the plan.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::ast::{self, BinaryOp, Literal, NamedExpr, OpKind, TextOp};
 use crate::catalog;
 use crate::diagnostic::{Diagnostic, DiagnosticCode, Span};
 use crate::plan::*;
 use crate::schema::{check_column_name, AccessPolicy, ConfigError, RowFilter, Schema, Table};
-use crate::types::{ScalarType, Value};
+use crate::types::{ScalarType, Storage, TimeUnit, Value};
 
 /// MySQL allows about 60 nested subqueries, and each step needs one.
 const MAX_STEPS: usize = 40;
@@ -142,6 +142,7 @@ pub(crate) fn bind(
         scope: Scope { columns: Vec::new(), uncertain: true },
         column_costs: Vec::new(),
         overflowing: BTreeSet::new(),
+        stored: BTreeMap::new(),
         steps: Vec::new(),
         total_cost: 0,
         aggregates: None,
@@ -153,18 +154,32 @@ pub(crate) fn bind(
         if let Some(table) = table {
             source.clone_from(&table.source);
             let hidden = policy.hidden.get(&table.name);
-            for (id, (column, ty, _)) in table.columns.iter().enumerate() {
-                scan.push(ScanColumn { id, name: column.clone(), ty: *ty });
+            for (id, (column, ty, storage)) in table.columns.iter().enumerate() {
+                let scan_type = if *storage == Storage::Native { *ty } else { ScalarType::Long };
+                scan.push(ScanColumn { id, name: column.clone(), ty: scan_type });
                 binder.column_costs.push(1);
-                if !hidden.is_some_and(|h| h.contains(column)) {
-                    binder.scope.columns.push(ScopeColumn { name: column.clone(), ty: *ty, id });
-                }
             }
             binder.scope.uncertain = false;
             if let Some(filter) = &policy.rules[&table.name] {
                 let filter = policy_filter(filter, table)?;
                 let _ = binder.charge(name.span, &filter);
                 binder.steps.push(Step::Filter(filter));
+            }
+            let mut converted = Vec::new();
+            for (raw, (column, ty, storage)) in table.columns.iter().enumerate() {
+                if hidden.is_some_and(|h| h.contains(column)) {
+                    continue;
+                }
+                let mut id = raw;
+                if let Storage::Integer(unit) = *storage {
+                    let value = Box::new(Expr::new(ExprKind::Column(raw), ScalarType::Long));
+                    id = binder.column_for(Expr::new(ExprKind::FromUnits { value, unit }, *ty), &mut converted);
+                    binder.stored.insert(id, (raw, unit));
+                }
+                binder.scope.columns.push(ScopeColumn { name: column.clone(), ty: *ty, id });
+            }
+            if !converted.is_empty() {
+                binder.steps.push(Step::Compute(converted));
             }
         } else {
             // The same message covers a missing table and a forbidden one, so that the
@@ -212,6 +227,9 @@ struct Binder {
     column_costs: Vec<u64>,
     /// Columns whose [`Expr::may_overflow`] is true.
     overflowing: BTreeSet<ColumnId>,
+    /// For each datetime or timespan that was converted from a stored integer, the column that
+    /// still holds the integer, and its unit. Empty after an aggregation, which drops that column.
+    stored: BTreeMap<ColumnId, (ColumnId, TimeUnit)>,
     steps: Vec<Step>,
     total_cost: u64,
     /// Present while binding `summarize` expressions, outside any aggregate call.
@@ -369,6 +387,7 @@ impl Binder {
             self.column_costs[*key] = 1;
             self.overflowing.remove(key);
         }
+        self.stored.clear();
         self.steps.push(Step::Aggregate { keys, aggregates });
     }
 

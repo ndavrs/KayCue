@@ -37,11 +37,17 @@
 //! | `Real` | any numeric type, converted to 64-bit floating point | the same | `REAL`, `NUMERIC` |
 //! | `String` | `text`, `varchar`, `char`, with a deterministic collation | any text type | `TEXT` |
 //! | `DateTime` | `timestamptz`, or `timestamp` and `date` holding UTC | `TIMESTAMP`, or `DATETIME` holding UTC | `TEXT` holding ISO 8601 |
+//! | `DateTime` with [`Storage::Integer`] | any signed integer type, counting from 1970-01-01 UTC | the same | the same |
+//! | `Timespan`, always with [`Storage::Integer`] | any signed integer type | the same | the same |
 //!
 //! SQLite does not enforce column types, so its columns must really hold the declared type. It
 //! returns datetimes as text such as `2024-01-31T10:30:00.000000Z`. A stored datetime that is not
 //! ISO 8601 makes the query fail with "integer overflow", because SQLite has no better way to
 //! report an error.
+//!
+//! [`Storage::Integer`] never shows in a result. The query returns such a datetime like any other,
+//! and every timespan as a whole number of microseconds. A stored integer that is not a datetime
+//! from 0001-01-01 to 9999-12-31 makes the query fail.
 //!
 //! # Differences from Kusto
 //!

@@ -98,7 +98,7 @@ fn hidden_data_looks_missing() {
     );
     assert!(!message("Secret").contains("Secrets"), "suggests a forbidden table");
     assert!(!message("Events | where tenan == 1").contains("tenant"), "suggests a hidden column");
-    assert_eq!(complete("^"), ["Events"]);
+    assert_eq!(complete("^"), ["Calls", "Events"]);
     assert!(!complete("Events | where ^").contains(&"tenant".to_owned()));
     assert_eq!(hover("Sec^rets"), None);
     assert_eq!(hover("Events | where ten^ant == 1"), None);

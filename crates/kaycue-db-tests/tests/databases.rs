@@ -5,10 +5,21 @@
 
 use std::time::UNIX_EPOCH;
 
-use kaycue::{AccessPolicy, CompiledQuery, Dialect, RowFilter, ScalarType, Schema, Table, Translator, Value};
+use kaycue::{
+    AccessPolicy, CompiledQuery, Dialect, RowFilter, ScalarType, Schema, Storage, Table, TimeUnit, Translator, Value,
+};
 use mysql::prelude::Queryable;
 
 const TABLE: &str = "kaycue_test_events";
+
+/// Datetimes and timespans stored as integers. One column has only 32 bits.
+const CALLS: &str = "kaycue_test_calls";
+const CALLS_COLUMNS: &str = "(id int, ts bigint, started int, d bigint, us bigint)";
+const CALLS_ROWS: &str = "(1, 1704067200000, 1704067200, 1500, 1500),
+    (2, 1704067200001, 2147483647, 1, 1),
+    (3, -1, -1, -1, -1),
+    (4, NULL, NULL, NULL, NULL),
+    (5, 1704070800000, 0, 0, 2)";
 
 /// The column types and values are chosen to differ from the defaults that queries could
 /// wrongly rely on: 32-bit integers, 32-bit floats, a case-insensitive collation, and nulls.
@@ -68,7 +79,10 @@ fn connect() -> Databases {
             rows("2", "0", "0.10000000149011612")
         ))
         .unwrap();
-    Databases { postgres, mysql, sqlite }
+    let mut db = Databases { postgres, mysql, sqlite };
+    db.execute(&format!("CREATE TEMPORARY TABLE {CALLS} {CALLS_COLUMNS}"));
+    db.execute(&format!("INSERT INTO {CALLS} VALUES {CALLS_ROWS}"));
+    db
 }
 
 fn show_real(v: f64) -> String {
@@ -76,6 +90,13 @@ fn show_real(v: f64) -> String {
 }
 
 impl Databases {
+    /// Runs a statement that is the same on every database.
+    fn execute(&mut self, sql: &str) {
+        self.postgres.batch_execute(sql).unwrap();
+        self.mysql.query_drop(sql).unwrap();
+        self.sqlite.execute_batch(sql).unwrap();
+    }
+
     fn postgres(&mut self, q: &CompiledQuery) -> Result<Vec<String>, String> {
         let params: Vec<&(dyn postgres::types::ToSql + Sync)> = q
             .params
@@ -205,11 +226,31 @@ fn policy() -> AccessPolicy {
     AccessPolicy::new().allow_rows("T", RowFilter::equals("tenant", 1)).hide_column("T", "tenant")
 }
 
-/// Runs each query on both databases. The rows are in order, and separated by `;`.
+fn calls_table(name: &str) -> Table {
+    Table::new(name)
+        .source([CALLS])
+        .column("id", ScalarType::Long)
+        .stored_column("ts", ScalarType::DateTime, Storage::Integer(TimeUnit::Milliseconds))
+        .stored_column("started", ScalarType::DateTime, Storage::Integer(TimeUnit::Seconds))
+        .stored_column("d", ScalarType::Timespan, Storage::Integer(TimeUnit::Milliseconds))
+        .stored_column("us", ScalarType::Timespan, Storage::Integer(TimeUnit::Microseconds))
+}
+
+/// Runs each query on every database. The rows are in order, and separated by `;`.
 #[track_caller]
 fn expect(cases: &[(&str, &str)]) {
-    let (schema, policy) = (schema(), policy());
-    let translator = Translator::new(&schema, &policy).unwrap();
+    expect_on(&schema(), &policy(), cases);
+}
+
+/// Like [`expect`], for the table `C`, whose times are stored as integers.
+#[track_caller]
+fn expect_calls(cases: &[(&str, &str)]) {
+    expect_on(&Schema::new([calls_table("C")]).unwrap(), &AccessPolicy::new().allow_all_rows("C"), cases);
+}
+
+#[track_caller]
+fn expect_on(schema: &Schema, policy: &AccessPolicy, cases: &[(&str, &str)]) {
+    let translator = Translator::new(schema, policy).unwrap();
     let mut db = connect();
     let mut failures = Vec::new();
     for (query, expected) in cases {
@@ -444,20 +485,106 @@ fn overflow_is_an_error_and_not_a_wrong_result() {
     assert_eq!(db.sqlite(&translator.compile(query, Dialect::Sqlite).unwrap()).unwrap(), ["inf"]);
 }
 
+#[test]
+fn stored_time_columns() {
+    expect_calls(&[
+        (
+            "C | sort by id asc | project ts, started",
+            "1704067200000000us 1704067200000000us; 1704067200001000us 2147483647000000us; -1000us -1000000us; \
+             null null; 1704070800000000us 0us",
+        ),
+        ("C | sort by id asc | project d, us", "1500000 1500; 1000 1; -1000 -1; null null; 0 2"),
+        (
+            "C | sort by id asc | project x = ts + d",
+            "1704067201500000us; 1704067200002000us; -2000us; null; 1704070800000000us",
+        ),
+        ("C | sort by id asc | project x = ts - started", "0; -443416446999000; 999000; null; 1704070800000000"),
+        (
+            "C | sort by id asc | project x = bin(ts, 1h)",
+            "1704067200000000us; 1704067200000000us; -3600000000us; null; 1704070800000000us",
+        ),
+        (
+            "C | summarize min(ts), max(ts), min(d), max(d), count() by k = isnull(id)",
+            "false -1000us 1704070800000000us -1000 1500000 5",
+        ),
+        ("C | sort by ts | project id", "5; 2; 1; 3; 4"),
+        ("C | sort by d asc | project id", "4; 3; 5; 2; 1"),
+        ("C | where isnull(ts) or isnull(d) | project id", "4"),
+        ("C | where ts == ts and d == d | count", "4"),
+    ]);
+}
+
+#[test]
+fn stored_datetimes_out_of_range_fail() {
+    let schema = Schema::new([calls_table("C")]).unwrap();
+    let policy = AccessPolicy::new().allow_all_rows("C");
+    let translator = Translator::new(&schema, &policy).unwrap();
+    let mut db = connect();
+    // Every unit accepts exactly the range from 0001-01-01 to 9999-12-31T23:59:59.999999.
+    let units = [
+        (TimeUnit::Seconds, -62_135_596_800, 253_402_300_799),
+        (TimeUnit::Milliseconds, -62_135_596_800_000, 253_402_300_799_999),
+        (TimeUnit::Microseconds, -62_135_596_800_000_000, 253_402_300_799_999_999),
+    ];
+    for (unit, low, high) in units {
+        let table = Table::new("C").source([CALLS]).stored_column("ts", ScalarType::DateTime, Storage::Integer(unit));
+        let schema = Schema::new([table]).unwrap();
+        let translator = Translator::new(&schema, &policy).unwrap();
+        for (value, valid) in
+            [(low, true), (high, true), (low - 1, false), (high + 1, false), (i64::MIN, false), (i64::MAX, false)]
+        {
+            db.execute(&format!("DELETE FROM {CALLS}; INSERT INTO {CALLS} (ts) VALUES ({value})"));
+            let expected = valid.then(|| vec![format!("{}us", value * unit.micros())]);
+            let case = format!("{value} {unit:?}");
+            assert_eq!(db.postgres(&translator.compile("C", Dialect::Postgres).unwrap()).ok(), expected, "{case}");
+            assert_eq!(db.mysql(&translator.compile("C", Dialect::MySql).unwrap()).ok(), expected, "{case}");
+            assert_eq!(db.sqlite(&translator.compile("C", Dialect::Sqlite).unwrap()).ok(), expected, "{case}");
+        }
+    }
+    db.execute(&format!("DELETE FROM {CALLS}; INSERT INTO {CALLS} (d) VALUES (9223372036854775807)"));
+    for query in ["C | project d", "C | where d + 1s > 1s", "C | summarize max(d)", "C | distinct d"] {
+        assert!(db.postgres(&translator.compile(query, Dialect::Postgres).unwrap()).is_err(), "postgres: {query}");
+        assert!(db.mysql(&translator.compile(query, Dialect::MySql).unwrap()).is_err(), "mysql: {query}");
+        assert!(db.sqlite(&translator.compile(query, Dialect::Sqlite).unwrap()).is_err(), "sqlite: {query}");
+    }
+}
+
+#[test]
+fn sqlite_rejects_stored_values_that_are_not_integers() {
+    for (ty, expected) in [(ScalarType::DateTime, "1970-01-01T00:00:00.005000Z"), (ScalarType::Timespan, "5000")] {
+        let table = Table::new("D").stored_column("x", ty, Storage::Integer(TimeUnit::Milliseconds));
+        let schema = Schema::new([table]).unwrap();
+        let policy = AccessPolicy::new().allow_all_rows("D");
+        let compiled = Translator::new(&schema, &policy).unwrap().compile("D", Dialect::Sqlite).unwrap();
+        let read = |value: &str| -> Result<String, String> {
+            let db = rusqlite::Connection::open_in_memory().unwrap();
+            db.execute_batch(&format!("CREATE TABLE D (x); INSERT INTO D VALUES ({value})")).unwrap();
+            db.query_row(&format!("SELECT CAST(x AS TEXT) FROM ({})", compiled.sql), [], |row| row.get(0))
+                .map_err(|e| e.to_string())
+        };
+        assert_eq!(read("5"), Ok(expected.to_owned()));
+        for value in ["1.5", "5.0", "'abc'", "'5'", "x'35'", "'2024-01-01'"] {
+            assert!(read(value).is_err(), "{ty} {value}: {:?}", read(value));
+        }
+    }
+}
+
 /// Every query in the core's exact-output test must also run.
 #[test]
 fn golden_queries_run() {
-    let schema = Schema::new([Table::new("Events")
+    let events = Table::new("Events")
         .source([TABLE])
         .column("tenant", ScalarType::Long)
         .column("id", ScalarType::Long)
         .column("name", ScalarType::String)
         .column("ts", ScalarType::DateTime)
         .column("v", ScalarType::Real)
-        .column("ok", ScalarType::Bool)])
-    .unwrap();
-    let policy =
-        AccessPolicy::new().allow_rows("Events", RowFilter::equals("tenant", 1)).hide_column("Events", "tenant");
+        .column("ok", ScalarType::Bool);
+    let schema = Schema::new([events, calls_table("Calls")]).unwrap();
+    let policy = AccessPolicy::new()
+        .allow_rows("Events", RowFilter::equals("tenant", 1))
+        .hide_column("Events", "tenant")
+        .allow_all_rows("Calls");
     let translator = Translator::new(&schema, &policy).unwrap().max_rows(1000);
     let mut db = connect();
     for query in include_str!("../../kaycue-core/tests/queries.kql").lines() {

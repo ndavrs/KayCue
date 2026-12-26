@@ -10,9 +10,9 @@ mod sqlite;
 
 use std::collections::BTreeSet;
 
-use crate::datetime::format_datetime;
+use crate::datetime::{format_datetime, MAX_DATETIME, MICROS_PER_SECOND, MIN_DATETIME};
 use crate::plan::*;
-use crate::types::{ScalarType, Value};
+use crate::types::{ScalarType, TimeUnit, Value};
 
 /// A database that KayCue can generate queries for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -507,6 +507,7 @@ impl Writer {
             ExprKind::ToReal(inner) => {
                 format!("CAST({} AS {})", self.value(inner), if postgres { "double precision" } else { "DOUBLE" })
             }
+            ExprKind::FromUnits { value, unit } => self.stored_time(value, *unit, e.ty),
             ExprKind::Arith { op: ArithOp::Mod, left, right } => {
                 let (l, a, b, c) = (self.operand(left), self.divisor(right), self.divisor(right), self.divisor(right));
                 format!("((({l} % {a}) + ABS({b})) % ABS({c}))")
@@ -551,6 +552,40 @@ impl Writer {
         }
     }
 
+    fn stored_time(&mut self, value: &Expr, unit: TimeUnit, ty: ScalarType) -> String {
+        let micros = unit.micros();
+        if ty == ScalarType::Timespan {
+            let value = self.operand(value);
+            return if micros == 1 { value } else { format!("({value} * {micros})") };
+        }
+        let postgres = self.is_postgres();
+        let mut in_range = || {
+            let (low, high) = datetime_range(unit);
+            let (test, then, otherwise) = (self.operand(value), self.operand(value), self.operand(value));
+            // Outside the range, the multiplication makes the database report an overflow.
+            format!(
+                "(CASE WHEN {test} BETWEEN {low} AND {high} THEN {then} ELSE {otherwise} * 9223372036854775807 END)"
+            )
+        };
+        if !postgres {
+            let value = in_range();
+            let value = if micros == 1 { value } else { format!("{value} * {micros}") };
+            return format!("TIMESTAMPADD(MICROSECOND, {value}, CAST('1970-01-01 00:00:00' AS DATETIME(6)))");
+        }
+        let epoch = "TIMESTAMPTZ '1970-01-01 00:00:00+00'";
+        let per_second = MICROS_PER_SECOND / micros;
+        if per_second == 1 {
+            return format!("({epoch} + {} * INTERVAL '1 second')", in_range());
+        }
+        // Postgres multiplies an interval by a floating-point number. Splitting off the whole
+        // seconds keeps both numbers small enough to be exact.
+        let (whole, rest) = (in_range(), in_range());
+        let name = if unit == TimeUnit::Milliseconds { "millisecond" } else { "microsecond" };
+        format!(
+            "({epoch} + ({whole} / {per_second}) * INTERVAL '1 second' + ({rest} % {per_second}) * INTERVAL '1 {name}')"
+        )
+    }
+
     fn bin(&mut self, value: &Expr, size: &Expr) -> String {
         match (value.ty, self.is_postgres()) {
             (ScalarType::DateTime, true) => {
@@ -572,6 +607,12 @@ impl Writer {
             }
         }
     }
+}
+
+/// The first and last number of units that is a supported datetime.
+fn datetime_range(unit: TimeUnit) -> (i64, i64) {
+    // The first one is a whole number of every unit.
+    (MIN_DATETIME / unit.micros(), MAX_DATETIME.div_euclid(unit.micros()))
 }
 
 /// Makes MySQL compare text exactly, whatever the character set and collation of the value.
