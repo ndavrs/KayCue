@@ -48,9 +48,10 @@ Any request can also return `{"configError": "..."}`. This means that the applic
 ### Fields
 
 - **`tables`** is a list of `{"name", "source", "columns"}`. `source` is the name in the database, as a list of parts. `columns` is a list of `[name, type]` or `[name, type, options]`, in order. The types are `bool`, `long`, `real`, `string`, `datetime`, `timespan`, and `dynamic`, which is a JSON column.
-  - The options are an object with `unit`, `source`, or both.
+  - The options are an object with at least one of `unit`, `source`, and `paths`.
   - `"unit": "milliseconds"` means that the database stores the column as an integer number of units. For a `datetime`, the count starts at 1970-01-01 UTC. The units are `seconds`, `milliseconds`, and `microseconds`. Only `datetime` and `timespan` columns can have a unit, and `timespan` columns must have one.
   - `"source": "duration_ms"` is the name of the column in the database, if it differs from the KQL name. Access rules and responses use only the KQL name. Two columns of a table cannot have the same source.
+  - `"paths": [["exit.code", "long"], ["items[0].name", "string"]]` lists paths that the values of a `dynamic` column usually have, and their types. A path is written as in a query, without the column name, and an index stands for every element. The core uses this only for `complete` and `hover`. A wrapper passes the text of a path unchanged.
 - **`access`** is a list of `{"table", "rows", "hide"}`:
   - `rows` is `"all"`, or `{"where": [...]}` with at least one condition. Every condition must match.
   - A condition is `{"column": "tenant_id", "test": {"equals": value}}`, or uses `{"in": [value, ...]}`. An empty `in` list matches no rows.

@@ -20,7 +20,7 @@ wrapper.
 - [x] Search the documentation for operators on a dynamic value without a conversion.
 - [x] Equality with text and Boolean literals, and text operators. All others keep the error that names the function.
 
-## Later
+## Third pull request
 
-- [ ] Known paths for autocomplete and hover. The schema, the protocol, and every wrapper declare them. A test must
-      show that the paths of a hidden column never appear.
+- [x] Known paths for autocomplete and hover, in the schema, the protocol, and every wrapper. A test shows that the
+      paths of a hidden column never appear.

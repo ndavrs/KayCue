@@ -296,7 +296,7 @@
             "bigInt": "0"
           }
         ],
-        "sql": "SELECT CAST(c2 AS text) AS \"input_args_\", CAST(c1 AS text) AS \"input\" FROM (SELECT q1.*, NULLIF(jsonb_path_query_first(c1, CAST(CAST($1 AS text) AS jsonpath), '{}', true), 'null') AS c2 FROM (SELECT * FROM (SELECT t.\"id\" AS c0, NULLIF(CAST(t.\"input\" AS jsonb), 'null') AS c1 FROM \"docs\" AS t) AS q0 WHERE ((CASE jsonb_typeof(NULLIF(jsonb_path_query_first(c1, CAST(CAST($2 AS text) AS jsonpath), '{}', true), 'null')) WHEN 'number' THEN CASE WHEN CAST(NULLIF(jsonb_path_query_first(c1, CAST(CAST($3 AS text) AS jsonpath), '{}', true), 'null') AS numeric) <> trunc(CAST(NULLIF(jsonb_path_query_first(c1, CAST(CAST($4 AS text) AS jsonpath), '{}', true), 'null') AS numeric)) THEN CAST(CAST('KayCue cannot convert this ' || jsonb_typeof(NULLIF(jsonb_path_query_first(c1, CAST(CAST($5 AS text) AS jsonpath), '{}', true), 'null')) AS integer) AS bigint) WHEN CAST(NULLIF(jsonb_path_query_first(c1, CAST(CAST($6 AS text) AS jsonpath), '{}', true), 'null') AS numeric) BETWEEN -9223372036854775808 AND 9223372036854775807 THEN CAST(CAST(NULLIF(jsonb_path_query_first(c1, CAST(CAST($7 AS text) AS jsonpath), '{}', true), 'null') AS numeric) AS bigint) END WHEN 'string' THEN CASE WHEN (NULLIF(jsonb_path_query_first(c1, CAST(CAST($8 AS text) AS jsonpath), '{}', true), 'null') #>> '{}') ~ '^(-{0,1}[0-9]+)$' THEN CASE WHEN CAST((NULLIF(jsonb_path_query_first(c1, CAST(CAST($9 AS text) AS jsonpath), '{}', true), 'null') #>> '{}') AS numeric) BETWEEN -9223372036854775808 AND 9223372036854775807 THEN CAST((NULLIF(jsonb_path_query_first(c1, CAST(CAST($10 AS text) AS jsonpath), '{}', true), 'null') #>> '{}') AS bigint) END WHEN (NULLIF(jsonb_path_query_first(c1, CAST(CAST($11 AS text) AS jsonpath), '{}', true), 'null') #>> '{}') ~ '^([[:space:]]*[+-]{0,1}([0-9]+([.][0-9]+){0,1}([eE][+-]{0,1}[0-9]+){0,1}|[0-9]+[.]|[.][0-9]+([eE][+-]{0,1}[0-9]+){0,1}|0[xX][0-9a-fA-F]+)[[:space:]]*)$' THEN CAST(CAST('KayCue cannot convert this ' || jsonb_typeof(NULLIF(jsonb_path_query_first(c1, CAST(CAST($12 AS text) AS jsonpath), '{}', true), 'null')) AS integer) AS bigint) END WHEN 'boolean' THEN CAST(CAST('KayCue cannot convert this ' || jsonb_typeof(NULLIF(jsonb_path_query_first(c1, CAST(CAST($13 AS text) AS jsonpath), '{}', true), 'null')) AS integer) AS bigint) END) > CAST($14 AS bigint))) AS q1) AS q2"
+        "sql": "SELECT CAST(c3 AS text) AS \"input_args_\", CAST(c1 AS text) AS \"input\" FROM (SELECT q1.*, NULLIF(jsonb_path_query_first(c1, CAST(CAST($1 AS text) AS jsonpath), '{}', true), 'null') AS c3 FROM (SELECT * FROM (SELECT t.\"id\" AS c0, NULLIF(CAST(t.\"input\" AS jsonb), 'null') AS c1, NULLIF(CAST(t.\"event_json\" AS jsonb), 'null') AS c2 FROM \"docs\" AS t) AS q0 WHERE ((CASE jsonb_typeof(NULLIF(jsonb_path_query_first(c1, CAST(CAST($2 AS text) AS jsonpath), '{}', true), 'null')) WHEN 'number' THEN CASE WHEN CAST(NULLIF(jsonb_path_query_first(c1, CAST(CAST($3 AS text) AS jsonpath), '{}', true), 'null') AS numeric) <> trunc(CAST(NULLIF(jsonb_path_query_first(c1, CAST(CAST($4 AS text) AS jsonpath), '{}', true), 'null') AS numeric)) THEN CAST(CAST('KayCue cannot convert this ' || jsonb_typeof(NULLIF(jsonb_path_query_first(c1, CAST(CAST($5 AS text) AS jsonpath), '{}', true), 'null')) AS integer) AS bigint) WHEN CAST(NULLIF(jsonb_path_query_first(c1, CAST(CAST($6 AS text) AS jsonpath), '{}', true), 'null') AS numeric) BETWEEN -9223372036854775808 AND 9223372036854775807 THEN CAST(CAST(NULLIF(jsonb_path_query_first(c1, CAST(CAST($7 AS text) AS jsonpath), '{}', true), 'null') AS numeric) AS bigint) END WHEN 'string' THEN CASE WHEN (NULLIF(jsonb_path_query_first(c1, CAST(CAST($8 AS text) AS jsonpath), '{}', true), 'null') #>> '{}') ~ '^(-{0,1}[0-9]+)$' THEN CASE WHEN CAST((NULLIF(jsonb_path_query_first(c1, CAST(CAST($9 AS text) AS jsonpath), '{}', true), 'null') #>> '{}') AS numeric) BETWEEN -9223372036854775808 AND 9223372036854775807 THEN CAST((NULLIF(jsonb_path_query_first(c1, CAST(CAST($10 AS text) AS jsonpath), '{}', true), 'null') #>> '{}') AS bigint) END WHEN (NULLIF(jsonb_path_query_first(c1, CAST(CAST($11 AS text) AS jsonpath), '{}', true), 'null') #>> '{}') ~ '^([[:space:]]*[+-]{0,1}([0-9]+([.][0-9]+){0,1}([eE][+-]{0,1}[0-9]+){0,1}|[0-9]+[.]|[.][0-9]+([eE][+-]{0,1}[0-9]+){0,1}|0[xX][0-9a-fA-F]+)[[:space:]]*)$' THEN CAST(CAST('KayCue cannot convert this ' || jsonb_typeof(NULLIF(jsonb_path_query_first(c1, CAST(CAST($12 AS text) AS jsonpath), '{}', true), 'null')) AS integer) AS bigint) END WHEN 'boolean' THEN CAST(CAST('KayCue cannot convert this ' || jsonb_typeof(NULLIF(jsonb_path_query_first(c1, CAST(CAST($13 AS text) AS jsonpath), '{}', true), 'null')) AS integer) AS bigint) END) > CAST($14 AS bigint))) AS q1) AS q2"
       }
     },
     {
@@ -352,7 +352,7 @@
             "bigInt": "0"
           }
         ],
-        "sql": "SELECT CAST(c2 AS CHAR) AS `input_args_`, CAST(c1 AS CHAR) AS `input` FROM (SELECT q1.*, (CASE WHEN JSON_TYPE(JSON_EXTRACT(c1, CONVERT(? USING utf8mb4))) = 'ARRAY' THEN NULLIF(JSON_EXTRACT(c1, CONVERT(? USING utf8mb4)), CAST('null' AS JSON)) END) AS c2 FROM (SELECT * FROM (SELECT t.`id` AS c0, NULLIF(t.`input`, CAST('null' AS JSON)) AS c1 FROM `docs` AS t) AS q0 WHERE ((CASE WHEN JSON_TYPE(NULLIF(JSON_EXTRACT(c1, CONVERT(? USING utf8mb4)), CAST('null' AS JSON))) = 'INTEGER' THEN CAST(NULLIF(JSON_EXTRACT(c1, CONVERT(? USING utf8mb4)), CAST('null' AS JSON)) AS SIGNED) WHEN JSON_TYPE(NULLIF(JSON_EXTRACT(c1, CONVERT(? USING utf8mb4)), CAST('null' AS JSON))) = 'UNSIGNED INTEGER' THEN CASE WHEN CAST(NULLIF(JSON_EXTRACT(c1, CONVERT(? USING utf8mb4)), CAST('null' AS JSON)) AS UNSIGNED) <= 9223372036854775807 THEN CAST(NULLIF(JSON_EXTRACT(c1, CONVERT(? USING utf8mb4)), CAST('null' AS JSON)) AS SIGNED) END WHEN JSON_TYPE(NULLIF(JSON_EXTRACT(c1, CONVERT(? USING utf8mb4)), CAST('null' AS JSON))) IN ('DOUBLE', 'DECIMAL') THEN CASE WHEN ABS(CAST(NULLIF(JSON_EXTRACT(c1, CONVERT(? USING utf8mb4)), CAST('null' AS JSON)) AS DOUBLE)) >= 9.3e18 THEN NULL WHEN CAST(NULLIF(JSON_EXTRACT(c1, CONVERT(? USING utf8mb4)), CAST('null' AS JSON)) AS DOUBLE) = FLOOR(CAST(NULLIF(JSON_EXTRACT(c1, CONVERT(? USING utf8mb4)), CAST('null' AS JSON)) AS DOUBLE)) AND ABS(CAST(NULLIF(JSON_EXTRACT(c1, CONVERT(? USING utf8mb4)), CAST('null' AS JSON)) AS DOUBLE)) <= 9007199254740992 THEN CAST(CAST(NULLIF(JSON_EXTRACT(c1, CONVERT(? USING utf8mb4)), CAST('null' AS JSON)) AS DOUBLE) AS SIGNED) ELSE (9223372036854775807 + LENGTH(JSON_TYPE(NULLIF(JSON_EXTRACT(c1, CONVERT(? USING utf8mb4)), CAST('null' AS JSON))))) END WHEN JSON_TYPE(NULLIF(JSON_EXTRACT(c1, CONVERT(? USING utf8mb4)), CAST('null' AS JSON))) = 'STRING' THEN CASE WHEN REGEXP_LIKE(CONCAT(CONVERT(JSON_UNQUOTE(NULLIF(JSON_EXTRACT(c1, CONVERT(? USING utf8mb4)), CAST('null' AS JSON))) USING utf8mb4) COLLATE utf8mb4_0900_bin, '!'), '^(-{0,1}[0-9]+)!$') THEN CASE WHEN CAST(CONVERT(JSON_UNQUOTE(NULLIF(JSON_EXTRACT(c1, CONVERT(? USING utf8mb4)), CAST('null' AS JSON))) USING utf8mb4) COLLATE utf8mb4_0900_bin AS DECIMAL(65, 0)) BETWEEN -9223372036854775808 AND 9223372036854775807 THEN CAST(CONVERT(JSON_UNQUOTE(NULLIF(JSON_EXTRACT(c1, CONVERT(? USING utf8mb4)), CAST('null' AS JSON))) USING utf8mb4) COLLATE utf8mb4_0900_bin AS SIGNED) END WHEN REGEXP_LIKE(CONCAT(CONVERT(JSON_UNQUOTE(NULLIF(JSON_EXTRACT(c1, CONVERT(? USING utf8mb4)), CAST('null' AS JSON))) USING utf8mb4) COLLATE utf8mb4_0900_bin, '!'), '^([[:space:]]*[+-]{0,1}([0-9]+([.][0-9]+){0,1}([eE][+-]{0,1}[0-9]+){0,1}|[0-9]+[.]|[.][0-9]+([eE][+-]{0,1}[0-9]+){0,1}|0[xX][0-9a-fA-F]+)[[:space:]]*)!$') THEN (9223372036854775807 + LENGTH(JSON_TYPE(NULLIF(JSON_EXTRACT(c1, CONVERT(? USING utf8mb4)), CAST('null' AS JSON))))) END WHEN JSON_TYPE(NULLIF(JSON_EXTRACT(c1, CONVERT(? USING utf8mb4)), CAST('null' AS JSON))) = 'BOOLEAN' THEN (9223372036854775807 + LENGTH(JSON_TYPE(NULLIF(JSON_EXTRACT(c1, CONVERT(? USING utf8mb4)), CAST('null' AS JSON))))) END) > CAST(? AS SIGNED))) AS q1) AS q2"
+        "sql": "SELECT CAST(c3 AS CHAR) AS `input_args_`, CAST(c1 AS CHAR) AS `input` FROM (SELECT q1.*, (CASE WHEN JSON_TYPE(JSON_EXTRACT(c1, CONVERT(? USING utf8mb4))) = 'ARRAY' THEN NULLIF(JSON_EXTRACT(c1, CONVERT(? USING utf8mb4)), CAST('null' AS JSON)) END) AS c3 FROM (SELECT * FROM (SELECT t.`id` AS c0, NULLIF(t.`input`, CAST('null' AS JSON)) AS c1, NULLIF(t.`event_json`, CAST('null' AS JSON)) AS c2 FROM `docs` AS t) AS q0 WHERE ((CASE WHEN JSON_TYPE(NULLIF(JSON_EXTRACT(c1, CONVERT(? USING utf8mb4)), CAST('null' AS JSON))) = 'INTEGER' THEN CAST(NULLIF(JSON_EXTRACT(c1, CONVERT(? USING utf8mb4)), CAST('null' AS JSON)) AS SIGNED) WHEN JSON_TYPE(NULLIF(JSON_EXTRACT(c1, CONVERT(? USING utf8mb4)), CAST('null' AS JSON))) = 'UNSIGNED INTEGER' THEN CASE WHEN CAST(NULLIF(JSON_EXTRACT(c1, CONVERT(? USING utf8mb4)), CAST('null' AS JSON)) AS UNSIGNED) <= 9223372036854775807 THEN CAST(NULLIF(JSON_EXTRACT(c1, CONVERT(? USING utf8mb4)), CAST('null' AS JSON)) AS SIGNED) END WHEN JSON_TYPE(NULLIF(JSON_EXTRACT(c1, CONVERT(? USING utf8mb4)), CAST('null' AS JSON))) IN ('DOUBLE', 'DECIMAL') THEN CASE WHEN ABS(CAST(NULLIF(JSON_EXTRACT(c1, CONVERT(? USING utf8mb4)), CAST('null' AS JSON)) AS DOUBLE)) >= 9.3e18 THEN NULL WHEN CAST(NULLIF(JSON_EXTRACT(c1, CONVERT(? USING utf8mb4)), CAST('null' AS JSON)) AS DOUBLE) = FLOOR(CAST(NULLIF(JSON_EXTRACT(c1, CONVERT(? USING utf8mb4)), CAST('null' AS JSON)) AS DOUBLE)) AND ABS(CAST(NULLIF(JSON_EXTRACT(c1, CONVERT(? USING utf8mb4)), CAST('null' AS JSON)) AS DOUBLE)) <= 9007199254740992 THEN CAST(CAST(NULLIF(JSON_EXTRACT(c1, CONVERT(? USING utf8mb4)), CAST('null' AS JSON)) AS DOUBLE) AS SIGNED) ELSE (9223372036854775807 + LENGTH(JSON_TYPE(NULLIF(JSON_EXTRACT(c1, CONVERT(? USING utf8mb4)), CAST('null' AS JSON))))) END WHEN JSON_TYPE(NULLIF(JSON_EXTRACT(c1, CONVERT(? USING utf8mb4)), CAST('null' AS JSON))) = 'STRING' THEN CASE WHEN REGEXP_LIKE(CONCAT(CONVERT(JSON_UNQUOTE(NULLIF(JSON_EXTRACT(c1, CONVERT(? USING utf8mb4)), CAST('null' AS JSON))) USING utf8mb4) COLLATE utf8mb4_0900_bin, '!'), '^(-{0,1}[0-9]+)!$') THEN CASE WHEN CAST(CONVERT(JSON_UNQUOTE(NULLIF(JSON_EXTRACT(c1, CONVERT(? USING utf8mb4)), CAST('null' AS JSON))) USING utf8mb4) COLLATE utf8mb4_0900_bin AS DECIMAL(65, 0)) BETWEEN -9223372036854775808 AND 9223372036854775807 THEN CAST(CONVERT(JSON_UNQUOTE(NULLIF(JSON_EXTRACT(c1, CONVERT(? USING utf8mb4)), CAST('null' AS JSON))) USING utf8mb4) COLLATE utf8mb4_0900_bin AS SIGNED) END WHEN REGEXP_LIKE(CONCAT(CONVERT(JSON_UNQUOTE(NULLIF(JSON_EXTRACT(c1, CONVERT(? USING utf8mb4)), CAST('null' AS JSON))) USING utf8mb4) COLLATE utf8mb4_0900_bin, '!'), '^([[:space:]]*[+-]{0,1}([0-9]+([.][0-9]+){0,1}([eE][+-]{0,1}[0-9]+){0,1}|[0-9]+[.]|[.][0-9]+([eE][+-]{0,1}[0-9]+){0,1}|0[xX][0-9a-fA-F]+)[[:space:]]*)!$') THEN (9223372036854775807 + LENGTH(JSON_TYPE(NULLIF(JSON_EXTRACT(c1, CONVERT(? USING utf8mb4)), CAST('null' AS JSON))))) END WHEN JSON_TYPE(NULLIF(JSON_EXTRACT(c1, CONVERT(? USING utf8mb4)), CAST('null' AS JSON))) = 'BOOLEAN' THEN (9223372036854775807 + LENGTH(JSON_TYPE(NULLIF(JSON_EXTRACT(c1, CONVERT(? USING utf8mb4)), CAST('null' AS JSON))))) END) > CAST(? AS SIGNED))) AS q1) AS q2"
       }
     },
     {
@@ -427,7 +427,7 @@
           },
           "$.\"args\"[#-1]"
         ],
-        "sql": "WITH kaycue_q0 AS (SELECT t.\"id\" AS c0, NULLIF(json(t.\"input\"), 'null') AS c1 FROM \"docs\" AS t), kaycue_q1 AS (SELECT * FROM kaycue_q0 AS q0 WHERE ((CASE json_type(NULLIF(c1 -> CAST(? AS TEXT), 'null')) WHEN 'integer' THEN CASE typeof((NULLIF(c1 -> CAST(? AS TEXT), 'null') ->> '$') + 0) WHEN 'integer' THEN (NULLIF(c1 -> CAST(? AS TEXT), 'null') ->> '$') + 0 END WHEN 'real' THEN CASE WHEN abs((NULLIF(c1 -> CAST(? AS TEXT), 'null') ->> '$')) >= 9.3e18 THEN NULL WHEN abs((NULLIF(c1 -> CAST(? AS TEXT), 'null') ->> '$')) <= 9007199254740992 AND (NULLIF(c1 -> CAST(? AS TEXT), 'null') ->> '$') = CAST((NULLIF(c1 -> CAST(? AS TEXT), 'null') ->> '$') AS INTEGER) THEN CAST((NULLIF(c1 -> CAST(? AS TEXT), 'null') ->> '$') AS INTEGER) ELSE abs(-9223372036854775807 - 1) END WHEN 'text' THEN CASE WHEN (CASE WHEN (NULLIF(c1 -> CAST(? AS TEXT), 'null') ->> '$') GLOB '-*' THEN substr((NULLIF(c1 -> CAST(? AS TEXT), 'null') ->> '$'), 2) ELSE (NULLIF(c1 -> CAST(? AS TEXT), 'null') ->> '$') END) <> '' AND (CASE WHEN (NULLIF(c1 -> CAST(? AS TEXT), 'null') ->> '$') GLOB '-*' THEN substr((NULLIF(c1 -> CAST(? AS TEXT), 'null') ->> '$'), 2) ELSE (NULLIF(c1 -> CAST(? AS TEXT), 'null') ->> '$') END) NOT GLOB '*[^0-9]*' THEN CASE typeof((NULLIF(c1 -> CAST(? AS TEXT), 'null') ->> '$') + 0) WHEN 'integer' THEN (NULLIF(c1 -> CAST(? AS TEXT), 'null') ->> '$') + 0 END WHEN ((CASE WHEN trim((NULLIF(c1 -> CAST(? AS TEXT), 'null') ->> '$'), char(32, 9, 10, 11, 12, 13)) GLOB '[+-]*' THEN substr(trim((NULLIF(c1 -> CAST(? AS TEXT), 'null') ->> '$'), char(32, 9, 10, 11, 12, 13)), 2) ELSE trim((NULLIF(c1 -> CAST(? AS TEXT), 'null') ->> '$'), char(32, 9, 10, 11, 12, 13)) END) GLOB '[0-9]*' AND json_valid('1' || (CASE WHEN trim((NULLIF(c1 -> CAST(? AS TEXT), 'null') ->> '$'), char(32, 9, 10, 11, 12, 13)) GLOB '[+-]*' THEN substr(trim((NULLIF(c1 -> CAST(? AS TEXT), 'null') ->> '$'), char(32, 9, 10, 11, 12, 13)), 2) ELSE trim((NULLIF(c1 -> CAST(? AS TEXT), 'null') ->> '$'), char(32, 9, 10, 11, 12, 13)) END)) OR (CASE WHEN trim((NULLIF(c1 -> CAST(? AS TEXT), 'null') ->> '$'), char(32, 9, 10, 11, 12, 13)) GLOB '[+-]*' THEN substr(trim((NULLIF(c1 -> CAST(? AS TEXT), 'null') ->> '$'), char(32, 9, 10, 11, 12, 13)), 2) ELSE trim((NULLIF(c1 -> CAST(? AS TEXT), 'null') ->> '$'), char(32, 9, 10, 11, 12, 13)) END) GLOB '[0-9]*.' AND json_valid('1' || (CASE WHEN trim((NULLIF(c1 -> CAST(? AS TEXT), 'null') ->> '$'), char(32, 9, 10, 11, 12, 13)) GLOB '[+-]*' THEN substr(trim((NULLIF(c1 -> CAST(? AS TEXT), 'null') ->> '$'), char(32, 9, 10, 11, 12, 13)), 2) ELSE trim((NULLIF(c1 -> CAST(? AS TEXT), 'null') ->> '$'), char(32, 9, 10, 11, 12, 13)) END) || '0') OR (CASE WHEN trim((NULLIF(c1 -> CAST(? AS TEXT), 'null') ->> '$'), char(32, 9, 10, 11, 12, 13)) GLOB '[+-]*' THEN substr(trim((NULLIF(c1 -> CAST(? AS TEXT), 'null') ->> '$'), char(32, 9, 10, 11, 12, 13)), 2) ELSE trim((NULLIF(c1 -> CAST(? AS TEXT), 'null') ->> '$'), char(32, 9, 10, 11, 12, 13)) END) GLOB '.[0-9]*' AND json_valid('1' || (CASE WHEN trim((NULLIF(c1 -> CAST(? AS TEXT), 'null') ->> '$'), char(32, 9, 10, 11, 12, 13)) GLOB '[+-]*' THEN substr(trim((NULLIF(c1 -> CAST(? AS TEXT), 'null') ->> '$'), char(32, 9, 10, 11, 12, 13)), 2) ELSE trim((NULLIF(c1 -> CAST(? AS TEXT), 'null') ->> '$'), char(32, 9, 10, 11, 12, 13)) END)) OR (CASE WHEN trim((NULLIF(c1 -> CAST(? AS TEXT), 'null') ->> '$'), char(32, 9, 10, 11, 12, 13)) GLOB '[+-]*' THEN substr(trim((NULLIF(c1 -> CAST(? AS TEXT), 'null') ->> '$'), char(32, 9, 10, 11, 12, 13)), 2) ELSE trim((NULLIF(c1 -> CAST(? AS TEXT), 'null') ->> '$'), char(32, 9, 10, 11, 12, 13)) END) GLOB '0[xX][0-9a-fA-F]*' AND substr((CASE WHEN trim((NULLIF(c1 -> CAST(? AS TEXT), 'null') ->> '$'), char(32, 9, 10, 11, 12, 13)) GLOB '[+-]*' THEN substr(trim((NULLIF(c1 -> CAST(? AS TEXT), 'null') ->> '$'), char(32, 9, 10, 11, 12, 13)), 2) ELSE trim((NULLIF(c1 -> CAST(? AS TEXT), 'null') ->> '$'), char(32, 9, 10, 11, 12, 13)) END), 3) NOT GLOB '*[^0-9a-fA-F]*') THEN abs(-9223372036854775807 - 1) END WHEN 'true' THEN abs(-9223372036854775807 - 1) WHEN 'false' THEN abs(-9223372036854775807 - 1) END) > CAST(? AS INTEGER))), kaycue_q2 AS (SELECT q1.*, NULLIF(c1 -> CAST(? AS TEXT), 'null') AS c2 FROM kaycue_q1 AS q1) SELECT c2 AS \"input_args_\", c1 AS \"input\" FROM kaycue_q2 AS q2"
+        "sql": "WITH kaycue_q0 AS (SELECT t.\"id\" AS c0, NULLIF(json(t.\"input\"), 'null') AS c1, NULLIF(json(t.\"event_json\"), 'null') AS c2 FROM \"docs\" AS t), kaycue_q1 AS (SELECT * FROM kaycue_q0 AS q0 WHERE ((CASE json_type(NULLIF(c1 -> CAST(? AS TEXT), 'null')) WHEN 'integer' THEN CASE typeof((NULLIF(c1 -> CAST(? AS TEXT), 'null') ->> '$') + 0) WHEN 'integer' THEN (NULLIF(c1 -> CAST(? AS TEXT), 'null') ->> '$') + 0 END WHEN 'real' THEN CASE WHEN abs((NULLIF(c1 -> CAST(? AS TEXT), 'null') ->> '$')) >= 9.3e18 THEN NULL WHEN abs((NULLIF(c1 -> CAST(? AS TEXT), 'null') ->> '$')) <= 9007199254740992 AND (NULLIF(c1 -> CAST(? AS TEXT), 'null') ->> '$') = CAST((NULLIF(c1 -> CAST(? AS TEXT), 'null') ->> '$') AS INTEGER) THEN CAST((NULLIF(c1 -> CAST(? AS TEXT), 'null') ->> '$') AS INTEGER) ELSE abs(-9223372036854775807 - 1) END WHEN 'text' THEN CASE WHEN (CASE WHEN (NULLIF(c1 -> CAST(? AS TEXT), 'null') ->> '$') GLOB '-*' THEN substr((NULLIF(c1 -> CAST(? AS TEXT), 'null') ->> '$'), 2) ELSE (NULLIF(c1 -> CAST(? AS TEXT), 'null') ->> '$') END) <> '' AND (CASE WHEN (NULLIF(c1 -> CAST(? AS TEXT), 'null') ->> '$') GLOB '-*' THEN substr((NULLIF(c1 -> CAST(? AS TEXT), 'null') ->> '$'), 2) ELSE (NULLIF(c1 -> CAST(? AS TEXT), 'null') ->> '$') END) NOT GLOB '*[^0-9]*' THEN CASE typeof((NULLIF(c1 -> CAST(? AS TEXT), 'null') ->> '$') + 0) WHEN 'integer' THEN (NULLIF(c1 -> CAST(? AS TEXT), 'null') ->> '$') + 0 END WHEN ((CASE WHEN trim((NULLIF(c1 -> CAST(? AS TEXT), 'null') ->> '$'), char(32, 9, 10, 11, 12, 13)) GLOB '[+-]*' THEN substr(trim((NULLIF(c1 -> CAST(? AS TEXT), 'null') ->> '$'), char(32, 9, 10, 11, 12, 13)), 2) ELSE trim((NULLIF(c1 -> CAST(? AS TEXT), 'null') ->> '$'), char(32, 9, 10, 11, 12, 13)) END) GLOB '[0-9]*' AND json_valid('1' || (CASE WHEN trim((NULLIF(c1 -> CAST(? AS TEXT), 'null') ->> '$'), char(32, 9, 10, 11, 12, 13)) GLOB '[+-]*' THEN substr(trim((NULLIF(c1 -> CAST(? AS TEXT), 'null') ->> '$'), char(32, 9, 10, 11, 12, 13)), 2) ELSE trim((NULLIF(c1 -> CAST(? AS TEXT), 'null') ->> '$'), char(32, 9, 10, 11, 12, 13)) END)) OR (CASE WHEN trim((NULLIF(c1 -> CAST(? AS TEXT), 'null') ->> '$'), char(32, 9, 10, 11, 12, 13)) GLOB '[+-]*' THEN substr(trim((NULLIF(c1 -> CAST(? AS TEXT), 'null') ->> '$'), char(32, 9, 10, 11, 12, 13)), 2) ELSE trim((NULLIF(c1 -> CAST(? AS TEXT), 'null') ->> '$'), char(32, 9, 10, 11, 12, 13)) END) GLOB '[0-9]*.' AND json_valid('1' || (CASE WHEN trim((NULLIF(c1 -> CAST(? AS TEXT), 'null') ->> '$'), char(32, 9, 10, 11, 12, 13)) GLOB '[+-]*' THEN substr(trim((NULLIF(c1 -> CAST(? AS TEXT), 'null') ->> '$'), char(32, 9, 10, 11, 12, 13)), 2) ELSE trim((NULLIF(c1 -> CAST(? AS TEXT), 'null') ->> '$'), char(32, 9, 10, 11, 12, 13)) END) || '0') OR (CASE WHEN trim((NULLIF(c1 -> CAST(? AS TEXT), 'null') ->> '$'), char(32, 9, 10, 11, 12, 13)) GLOB '[+-]*' THEN substr(trim((NULLIF(c1 -> CAST(? AS TEXT), 'null') ->> '$'), char(32, 9, 10, 11, 12, 13)), 2) ELSE trim((NULLIF(c1 -> CAST(? AS TEXT), 'null') ->> '$'), char(32, 9, 10, 11, 12, 13)) END) GLOB '.[0-9]*' AND json_valid('1' || (CASE WHEN trim((NULLIF(c1 -> CAST(? AS TEXT), 'null') ->> '$'), char(32, 9, 10, 11, 12, 13)) GLOB '[+-]*' THEN substr(trim((NULLIF(c1 -> CAST(? AS TEXT), 'null') ->> '$'), char(32, 9, 10, 11, 12, 13)), 2) ELSE trim((NULLIF(c1 -> CAST(? AS TEXT), 'null') ->> '$'), char(32, 9, 10, 11, 12, 13)) END)) OR (CASE WHEN trim((NULLIF(c1 -> CAST(? AS TEXT), 'null') ->> '$'), char(32, 9, 10, 11, 12, 13)) GLOB '[+-]*' THEN substr(trim((NULLIF(c1 -> CAST(? AS TEXT), 'null') ->> '$'), char(32, 9, 10, 11, 12, 13)), 2) ELSE trim((NULLIF(c1 -> CAST(? AS TEXT), 'null') ->> '$'), char(32, 9, 10, 11, 12, 13)) END) GLOB '0[xX][0-9a-fA-F]*' AND substr((CASE WHEN trim((NULLIF(c1 -> CAST(? AS TEXT), 'null') ->> '$'), char(32, 9, 10, 11, 12, 13)) GLOB '[+-]*' THEN substr(trim((NULLIF(c1 -> CAST(? AS TEXT), 'null') ->> '$'), char(32, 9, 10, 11, 12, 13)), 2) ELSE trim((NULLIF(c1 -> CAST(? AS TEXT), 'null') ->> '$'), char(32, 9, 10, 11, 12, 13)) END), 3) NOT GLOB '*[^0-9a-fA-F]*') THEN abs(-9223372036854775807 - 1) END WHEN 'true' THEN abs(-9223372036854775807 - 1) WHEN 'false' THEN abs(-9223372036854775807 - 1) END) > CAST(? AS INTEGER))), kaycue_q2 AS (SELECT q1.*, NULLIF(c1 -> CAST(? AS TEXT), 'null') AS c3 FROM kaycue_q1 AS q1) SELECT c3 AS \"input_args_\", c1 AS \"input\" FROM kaycue_q2 AS q2"
       }
     },
     {
@@ -1051,6 +1051,68 @@
       }
     },
     {
+      "name": "complete the known paths of a dynamic column",
+      "request": {
+        "access": [
+          {
+            "hide": [],
+            "rows": "all",
+            "table": "Docs"
+          }
+        ],
+        "method": "complete",
+        "offset": 50,
+        "query": "Docs | where event.command == '😀' and event.exit."
+      },
+      "response": {
+        "items": [
+          {
+            "detail": "long",
+            "documentation": "",
+            "insertText": "code",
+            "kind": "column",
+            "label": "code"
+          },
+          {
+            "detail": "string",
+            "documentation": "",
+            "insertText": "['reason é']",
+            "kind": "column",
+            "label": "reason é"
+          }
+        ],
+        "replace": {
+          "end": 50,
+          "start": 50
+        }
+      }
+    },
+    {
+      "name": "hover over a known path",
+      "request": {
+        "access": [
+          {
+            "hide": [],
+            "rows": "all",
+            "table": "Docs"
+          }
+        ],
+        "method": "hover",
+        "offset": 31,
+        "query": "Docs | project event.items[3].id"
+      },
+      "response": {
+        "hover": {
+          "documentation": "",
+          "span": {
+            "end": 32,
+            "start": 30
+          },
+          "title": "id: long"
+        }
+      }
+    },
+    {
       "name": "hover over a column after a surrogate pair",
       "request": {
         "access": [
@@ -1527,7 +1589,7 @@
         ]
       },
       "response": {
-        "configError": "Table 'T': Column 'ts': The option 'zone' is unknown. Use 'unit' or 'source'."
+        "configError": "Table 'T': Column 'ts': The option 'zone' is unknown. Use 'unit', 'source', or 'paths'."
       }
     },
     {
@@ -1691,6 +1753,68 @@
       "response": {
         "configError": "A row filter cannot use the dynamic column 'input' in 'Docs'."
       }
+    },
+    {
+      "name": "rejects an invalid known path",
+      "request": {
+        "method": "setSchema",
+        "tables": [
+          {
+            "columns": [
+              [
+                "a",
+                "dynamic",
+                {
+                  "paths": [
+                    [
+                      "b..c",
+                      "long"
+                    ]
+                  ]
+                }
+              ]
+            ],
+            "name": "T",
+            "source": [
+              "T"
+            ]
+          }
+        ]
+      },
+      "response": {
+        "configError": "Table 'T': Column 'a': The path 'b..c' is not valid. Expected '.' or '['."
+      }
+    },
+    {
+      "name": "rejects a known path on a string column",
+      "request": {
+        "method": "setSchema",
+        "tables": [
+          {
+            "columns": [
+              [
+                "a",
+                "string",
+                {
+                  "paths": [
+                    [
+                      "b",
+                      "long"
+                    ]
+                  ]
+                }
+              ]
+            ],
+            "name": "T",
+            "source": [
+              "T"
+            ]
+          }
+        ]
+      },
+      "response": {
+        "configError": "Table 'T': Column 'a': Only a dynamic column can have known paths."
+      }
     }
   ],
   "tables": [
@@ -1790,6 +1914,31 @@
         [
           "input",
           "dynamic"
+        ],
+        [
+          "event",
+          "dynamic",
+          {
+            "paths": [
+              [
+                "command",
+                "string"
+              ],
+              [
+                "exit.code",
+                "long"
+              ],
+              [
+                "exit['reason é']",
+                "string"
+              ],
+              [
+                "items[0].id",
+                "long"
+              ]
+            ],
+            "source": "event_json"
+          }
         ]
       ],
       "name": "Docs",

@@ -2,7 +2,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::sync::Arc;
 
+use crate::ast::PathStep;
+use crate::parser::parse_path;
 use crate::types::{ScalarType, Storage, Value};
 
 /// A mistake in the schema or the access policy. This is the application's error, not the
@@ -33,6 +36,14 @@ pub(crate) fn check_column_name(name: &str) -> Result<(), &'static str> {
     }
 }
 
+/// A path inside a dynamic column that the application declared. Every index is 0, and stands for
+/// all indexes.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct KnownPath {
+    pub steps: Vec<PathStep>,
+    pub ty: ScalarType,
+}
+
 /// A column of a [`Table`].
 #[derive(Debug, Clone)]
 pub struct Column {
@@ -40,13 +51,23 @@ pub struct Column {
     pub(crate) source: String,
     pub(crate) ty: ScalarType,
     pub(crate) storage: Storage,
+    declared_paths: Vec<(String, ScalarType)>,
+    /// The declared paths, after [`Schema::new`] has checked them.
+    pub(crate) paths: Arc<[KnownPath]>,
 }
 
 impl Column {
     /// Creates a column whose name in the database is also `name`.
     pub fn new(name: impl Into<String>, ty: ScalarType) -> Self {
         let name = name.into();
-        Column { source: name.clone(), name, ty, storage: Storage::Native }
+        Column {
+            source: name.clone(),
+            name,
+            ty,
+            storage: Storage::Native,
+            declared_paths: Vec::new(),
+            paths: Arc::from([]),
+        }
     }
 
     /// Sets the column's name in the database. Queries, results, and access rules use only the
@@ -61,6 +82,38 @@ impl Column {
     pub fn stored_as(mut self, storage: Storage) -> Self {
         self.storage = storage;
         self
+    }
+
+    /// Declares a path that the values of a [`ScalarType::Dynamic`] column usually have, and the
+    /// type of its value. The path is written as in a query, but without the column name, such as
+    /// `exit.code`, `['file name']`, or `items[0].id`. An index stands for every element.
+    ///
+    /// This only helps editors, which can then suggest the path and show its type. It does not
+    /// change which queries are valid, or what they return.
+    pub fn known_path(mut self, path: impl Into<String>, ty: ScalarType) -> Self {
+        self.declared_paths.push((path.into(), ty));
+        self
+    }
+
+    fn check_paths(&mut self) -> Result<(), String> {
+        if !self.declared_paths.is_empty() && self.ty != ScalarType::Dynamic {
+            return Err("Only a dynamic column can have known paths.".into());
+        }
+        let mut paths: Vec<KnownPath> = Vec::new();
+        for (text, ty) in &self.declared_paths {
+            let mut steps = parse_path(text).map_err(|e| format!("The path '{text}' is not valid. {e}"))?;
+            for step in &mut steps {
+                if let PathStep::Index(index) = step {
+                    *index = 0;
+                }
+            }
+            if paths.iter().any(|p| p.steps == steps) {
+                return Err(format!("The path '{text}' is declared twice."));
+            }
+            paths.push(KnownPath { steps, ty: *ty });
+        }
+        self.paths = paths.into();
+        Ok(())
     }
 }
 
@@ -112,7 +165,7 @@ impl Table {
         }
         let mut seen = BTreeSet::new();
         let mut sources = BTreeSet::new();
-        for Column { name, source, ty, storage } in &self.columns {
+        for Column { name, source, ty, storage, .. } in &self.columns {
             if let Err(message) = check_column_name(name) {
                 return fail(format!("Column '{name}': {message}"));
             }
@@ -155,8 +208,13 @@ impl Schema {
     /// Checks the tables and builds a schema.
     pub fn new(tables: impl IntoIterator<Item = Table>) -> Result<Self, ConfigError> {
         let mut schema = Schema::default();
-        for table in tables {
+        for mut table in tables {
             table.check()?;
+            for column in &mut table.columns {
+                column
+                    .check_paths()
+                    .map_err(|e| ConfigError(format!("Table '{}': Column '{}': {e}", table.name, column.name)))?;
+            }
             let name = table.name.clone();
             if schema.tables.insert(name.clone(), table).is_some() {
                 return Err(ConfigError(format!("Table '{name}' is declared twice.")));

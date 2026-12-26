@@ -1,6 +1,7 @@
 //! Data for editor features: autocomplete and hover.
 
-use crate::binder::{bind, visible_tables, Bound, Scope};
+use crate::ast::PathStep;
+use crate::binder::{bind, continue_path, visible_tables, Bound, Scope};
 use crate::catalog::{self, Entry};
 use crate::diagnostic::Span;
 use crate::lexer::{lex, Tok, Token};
@@ -125,9 +126,6 @@ pub(crate) fn complete(text: &str, offset: usize, schema: &Schema, policy: &Acce
             _ => {}
         }
     }
-    if tokens.last().is_some_and(|t| t.is(".")) {
-        return nothing(replace);
-    }
     let items = match tokens.iter().rposition(|t| t.is("|")) {
         None if tokens.is_empty() => visible_tables(schema, policy)
             .map(|t| CompletionItem {
@@ -142,12 +140,54 @@ pub(crate) fn complete(text: &str, offset: usize, schema: &Schema, policy: &Acce
         Some(pipe) => {
             let bound = bind_text(&before[..tokens[pipe].span.start], schema, policy);
             let scope = bound.and_then(|b| b.scopes.last().cloned()).unwrap_or_default();
-            operator_items(&tokens[pipe + 1..], &scope)
+            let rest = &tokens[pipe + 1..];
+            if rest.last().is_some_and(|t| t.is(".")) {
+                key_items(&rest[..rest.len() - 1], &scope)
+            } else {
+                operator_items(rest, &scope)
+            }
         }
     };
     let typed = before[replace.start..].to_ascii_lowercase();
     let items = items.into_iter().filter(|i| i.label.to_ascii_lowercase().starts_with(&typed)).collect();
     Completions { replace, items }
+}
+
+/// Splits tokens such as `input.a['b'][0]` into the name at the start and its path. The tokens can have
+/// others before them.
+fn split_path(tokens: &[Token]) -> Option<(&str, Vec<PathStep>)> {
+    let base = without_path(tokens);
+    let Tok::Ident { name, .. } = &base.last()?.tok else { return None };
+    let steps = tokens[base.len()..].iter().filter_map(|t| match &t.tok {
+        Tok::Ident { name, .. } | Tok::Str(name) => Some(PathStep::Key(name.clone())),
+        Tok::Long(_) => Some(PathStep::Index(0)),
+        _ => None,
+    });
+    Some((name, steps.collect()))
+}
+
+/// The declared keys that can follow a path.
+fn key_items(tokens: &[Token], scope: &Scope) -> Vec<CompletionItem> {
+    let Some((name, steps)) = split_path(tokens) else { return Vec::new() };
+    let Some(column) = scope.find(name) else { return Vec::new() };
+    let mut items: Vec<CompletionItem> = Vec::new();
+    for path in column.paths.iter() {
+        let Some([PathStep::Key(key), rest @ ..]) = continue_path(&path.steps, &steps) else { continue };
+        // The key can also be only a part of this path, and then its value is an object or array.
+        let ty = if rest.is_empty() { path.ty } else { ScalarType::Dynamic };
+        match items.iter_mut().find(|i| i.label == *key) {
+            Some(item) if rest.is_empty() => item.detail = ty.to_string(),
+            Some(_) => {}
+            None => items.push(CompletionItem {
+                label: key.clone(),
+                insert_text: catalog::quote_key(key),
+                kind: CompletionKind::Column,
+                detail: ty.to_string(),
+                documentation: String::new(),
+            }),
+        }
+    }
+    items
 }
 
 /// Suggestions inside one operator, given the complete tokens after the `|`.
@@ -295,10 +335,21 @@ pub(crate) fn hover(text: &str, offset: usize, schema: &Schema, policy: &AccessP
         Tok::Bang(word) => return catalog::find(catalog::comparison_words(), word).map(describe),
         _ => return None,
     };
-    if is_path_key(&tokens, index) {
-        return None;
-    }
     let pipes = tokens[..index].iter().filter(|t| t.is("|")).count();
+    if is_path_key(&tokens, index) {
+        let bound = bind_text(text, schema, policy)?;
+        let (base, steps) = split_path(&tokens[..=index])?;
+        let paths = &bound.scopes.get(pipes.checked_sub(1)?)?.find(base)?.paths;
+        let rests: Vec<_> = paths.iter().filter_map(|p| Some((continue_path(&p.steps, &steps)?, p.ty))).collect();
+        // If only longer paths are declared, the value is an object or array.
+        let ty = rests.iter().find(|(rest, _)| rest.is_empty()).map_or(ScalarType::Dynamic, |(_, ty)| *ty);
+        let declared = !rests.is_empty();
+        return declared.then(|| Hover {
+            span: token.span,
+            title: format!("{name}: {ty}"),
+            documentation: String::new(),
+        });
+    }
     if pipes == 0 {
         let table = visible_tables(schema, policy).find(|t| index == 0 && t.name == *name)?;
         return Some(Hover { span: token.span, title: format!("{}: table", table.name), documentation: String::new() });
