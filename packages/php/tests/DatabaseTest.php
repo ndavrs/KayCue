@@ -42,8 +42,8 @@ final class DatabaseTest extends TestCase
         $kaycue = new KayCue(['T' => [
             'source' => 'kaycue_php_test',
             'columns' => ['id' => 'long', 'name' => 'string', 'ts' => 'datetime', 'v' => 'real', 'ok' => 'bool'],
-        ]]);
-        $tables = ['T' => ['where' => ['id' => [1, 2, 9007199254740993]]]];
+        ], 'J' => ['source' => 'kaycue_php_test', 'columns' => ['id' => 'long', 'j' => 'dynamic']]]);
+        $tables = ['T' => ['where' => ['id' => [1, 2, 9007199254740993]]], 'J' => ['allRows' => true]];
         $this->user = $kaycue->forUser($tables, maxRows: 100);
         $this->database = openDatabase($url, $kaycue, $driver);
         $timestamp = ['postgres' => 'timestamptz', 'mysql' => 'datetime(6)', 'sqlite' => 'text'][$this->database->dialect];
@@ -87,6 +87,13 @@ final class DatabaseTest extends TestCase
                 $rows = $this->rows($query);
                 self::assertSame([['x' => "{$text}a", "a{$text}" => '1']], array_map(static fn(array $r): array => array_map(strval(...), $r), $rows), $text);
             }
+
+            $execute('ALTER TABLE kaycue_php_test ADD COLUMN j json');
+            $execute("UPDATE kaycue_php_test SET j = '" . '{"é k": "😀", "n": [5, 1.5, 7]}' . "' WHERE id = 1");
+            $json = $this->rows("J | where tolong(j.n[0]) == 5 and tostring(j['é k']) == '😀' | project s = tostring(j['é k']), n = tolong(j.n[-1]), j");
+            self::assertCount(1, $json);
+            self::assertSame(['😀', '7'], [self::text($json[0]['s']), self::text($json[0]['n'])]);
+            self::assertSame('😀', json_decode(self::text($json[0]['j']), true, flags: JSON_THROW_ON_ERROR)['é k'] ?? null);
 
             $row = $this->rows('T | where id == 1 | extend day = bin(ts, 1d)')[0];
             self::assertStringStartsWith('2024-01-01 10:00:00', str_replace('T', ' ', self::text($row['ts'])));
