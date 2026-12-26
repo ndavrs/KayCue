@@ -52,13 +52,16 @@ const (
 
 // Column is a table column, or a column in the result of a query.
 type Column struct {
-	// Name must match the database exactly when it describes a table column.
+	// Name is the name in KQL. Without a Source, the name of a table column must match the database exactly.
 	Name string     `json:"name"`
 	Type ColumnType `json:"type"`
 	// Unit means that the database stores a [DateTime] or [Timespan] column as an integer number of
 	// units. For a DateTime, the number counts from 1970-01-01 UTC. If it is empty, the column has the
 	// database's own type. It is always empty in the result of a query.
 	Unit TimeUnit `json:"unit,omitempty"`
+	// Source is the name of a table column in the database, if it differs from Name. Access rules
+	// always use Name. It is always empty in the result of a query.
+	Source string `json:"source,omitempty"`
 }
 
 // Table describes one table that users can query.
@@ -171,11 +174,18 @@ func New(tables map[string]Table) (*KayCue, error) {
 		texts := append([]string{name}, table.Source...)
 		for _, c := range tables[name].Columns {
 			column := []any{c.Name, c.Type}
+			options := message{}
 			if c.Unit != "" {
-				column = append(column, message{"unit": c.Unit})
+				options["unit"] = c.Unit
+			}
+			if c.Source != "" {
+				options["source"] = c.Source
+			}
+			if len(options) > 0 {
+				column = append(column, options)
 			}
 			table.Columns = append(table.Columns, column)
-			texts = append(texts, c.Name, string(c.Type), string(c.Unit))
+			texts = append(texts, c.Name, string(c.Type), string(c.Unit), c.Source)
 		}
 		if err := checkText(texts...); err != nil {
 			return nil, err

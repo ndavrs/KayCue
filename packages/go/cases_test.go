@@ -43,7 +43,10 @@ func toSchema(tables []wireTable) map[string]kaycue.Table {
 		for _, c := range table.Columns {
 			column := kaycue.Column{Name: c[0].(string), Type: kaycue.ColumnType(c[1].(string))}
 			if len(c) == 3 {
-				column.Unit = kaycue.TimeUnit(c[2].(map[string]any)["unit"].(string))
+				options := c[2].(map[string]any)
+				unit, _ := options["unit"].(string)
+				column.Unit = kaycue.TimeUnit(unit)
+				column.Source, _ = options["source"].(string)
 			}
 			columns = append(columns, column)
 		}
@@ -189,8 +192,11 @@ func TestSharedCases(t *testing.T) {
 	shared := must(kaycue.New(toSchema(file.Tables)))
 	for _, c := range file.Cases {
 		t.Run(c.Name, func(t *testing.T) {
-			if c.Name == "rejects an unknown column option" {
+			switch c.Name {
+			case "rejects an unknown column option":
 				t.Skip("a Column has only the fields that exist")
+			case "rejects an empty column source":
+				t.Skip("an empty Source means the default")
 			}
 			response, err := send(shared, c.Request)
 			if message, ok := c.Response["configError"]; ok {
