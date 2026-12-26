@@ -70,7 +70,17 @@ public enum TimeUnit
 /// <param name="Source">
 /// The name in the database. If it is null, it is the same as the KQL name. Access rules always use the KQL name.
 /// </param>
-public readonly record struct ColumnDefinition(string Name, ColumnType Type, TimeUnit? Unit = null, string? Source = null)
+/// <param name="Paths">
+/// Paths that the values of a dynamic column usually have, and their types. A path is written as in a query, but without
+/// the column, such as <c>exit.code</c> or <c>items[0].id</c>. An index stands for every element. This only helps
+/// <see cref="UserQueries.Complete"/> and <see cref="UserQueries.Hover"/>, and changes no query.
+/// </param>
+public readonly record struct ColumnDefinition(
+    string Name,
+    ColumnType Type,
+    TimeUnit? Unit = null,
+    string? Source = null,
+    IEnumerable<KeyValuePair<string, ColumnType>>? Paths = null)
 {
     /// <summary>Describes a column that has the database's own type.</summary>
     public static implicit operator ColumnDefinition((string Name, ColumnType Type) column) => new(column.Name, column.Type);
@@ -107,10 +117,14 @@ public sealed class TableDefinition
     [OverloadResolutionPriority(1)]
     public TableDefinition(IEnumerable<ColumnDefinition> columns, IEnumerable<string>? source = null)
     {
-        _columns = Wire.Copy(columns, "The list of columns");
+        _columns = [.. Wire.Copy(columns, "The list of columns").Select(c => c with { Paths = c.Paths?.ToArray() })];
         _source = source?.ToArray();
         foreach (var column in _columns)
         {
+            foreach (var (path, _) in column.Paths ?? [])
+            {
+                Wire.Text(path, "A path of a column");
+            }
             Wire.Text(column.Name, "The name of a column");
             if (column.Source is not null)
             {
@@ -129,12 +143,12 @@ public sealed class TableDefinition
         writer.WriteString("name", name);
         writer.WriteStrings("source", _source ?? [name]);
         writer.WriteStartArray("columns");
-        foreach (var (column, type, unit, columnSource) in _columns)
+        foreach (var (column, type, unit, columnSource, paths) in _columns)
         {
             writer.WriteStartArray();
             writer.WriteStringValue(column);
             writer.WriteStringValue(Wire.Name(type));
-            if (unit is not null || columnSource is not null)
+            if (unit is not null || columnSource is not null || paths is not null)
             {
                 writer.WriteStartObject();
                 if (unit is { } value)
@@ -144,6 +158,18 @@ public sealed class TableDefinition
                 if (columnSource is not null)
                 {
                     writer.WriteString("source", columnSource);
+                }
+                if (paths is not null)
+                {
+                    writer.WriteStartArray("paths");
+                    foreach (var (path, pathType) in paths)
+                    {
+                        writer.WriteStartArray();
+                        writer.WriteStringValue(path);
+                        writer.WriteStringValue(Wire.Name(pathType));
+                        writer.WriteEndArray();
+                    }
+                    writer.WriteEndArray();
                 }
                 writer.WriteEndObject();
             }

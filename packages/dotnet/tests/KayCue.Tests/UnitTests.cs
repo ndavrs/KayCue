@@ -257,12 +257,35 @@ public class UnitTests
         Rejects(() => Create(new([("a", ColumnType.DateTime, (TimeUnit)99)])));
         Rejects(() => new TableDefinition([default(ColumnDefinition)]));
         Rejects(() => Create(new([new("a", ColumnType.Long, Source: "")])));
+        static TableDefinition WithPath(ColumnType type, string path, ColumnType pathType) =>
+            new([new("a", type, Paths: new Dictionary<string, ColumnType> { [path] = pathType })]);
+        Rejects(() => Create(WithPath(ColumnType.Long, "b", ColumnType.Long)));
+        Rejects(() => Create(WithPath(ColumnType.Dynamic, "b c", ColumnType.Long)));
+        Rejects(() => Create(WithPath(ColumnType.Dynamic, "b", default)));
+        Rejects(() => Create(WithPath(ColumnType.Dynamic, "['\udc00']", ColumnType.Long)));
         Rejects(() => Create(new([new("a", ColumnType.Long, Source: "\udc00")])));
         Rejects(() => Create(new([new("a", ColumnType.Long, Source: "b"), ("b", ColumnType.Long)])));
         Rejects(() => new TableDefinition((IEnumerable<ColumnDefinition>)null!));
         Rejects(() => Create(new([("a", ColumnType.Long), ("a", ColumnType.Long)])));
         Rejects(() => Create(new([("a", ColumnType.Long)], source: [])));
         Rejects(() => new TableDefinition([("a", ColumnType.Long)], source: [null!]));
+    }
+
+    [Fact]
+    public void SuggestsTheKnownPathsOfADynamicColumn()
+    {
+        var paths = new Dictionary<string, ColumnType>
+        {
+            ["command"] = ColumnType.String, ["exit.code"] = ColumnType.Long, ["['file-path']"] = ColumnType.String,
+        };
+        var table = new TableDefinition([("id", ColumnType.Long), new("input", ColumnType.Dynamic, Paths: paths)]);
+        paths.Clear();
+        var user = new KayCueTranslator(new Dictionary<string, TableDefinition> { ["Docs"] = table })
+            .ForUser(new Dictionary<string, AccessRule> { ["Docs"] = AccessRule.AllRows() });
+        Assert.Equal(
+            [("command", "string"), ("exit", "dynamic"), ("['file-path']", "string")],
+            user.Complete("Docs | where input.", 19).Items.Select(i => (i.InsertText, i.Detail)));
+        Assert.Equal("code: long", user.Hover("Docs | where input.exit.code", 25)!.Title);
     }
 
     [Fact]
