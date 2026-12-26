@@ -514,6 +514,33 @@ fn stored_time_columns() {
     ]);
 }
 
+/// A stored value that cannot be converted fails only the queries that read it.
+#[test]
+fn unused_stored_columns_are_not_converted() {
+    let schema = Schema::new([calls_table("C")]).unwrap();
+    let policy = AccessPolicy::new().allow_all_rows("C");
+    let translator = Translator::new(&schema, &policy).unwrap();
+    let mut db = connect();
+    db.execute(&format!("DELETE FROM {CALLS}"));
+    db.execute(&format!("INSERT INTO {CALLS} VALUES (1, 9223372036854775807, 0, 9223372036854775807, 0)"));
+    for (query, valid) in [
+        ("C | take 100 | project id", true),
+        ("C | sort by ts | take 1 | project id", true),
+        ("C | top 1 by d | project id", true),
+        ("C | where ts > datetime(2024-01-01) | take 5 | project id", true),
+        ("C | extend x = ts | take 5 | project id, started", true),
+        ("C | take 5 | project ts", false),
+        ("C | summarize by d", false),
+        ("C | summarize x = max(ts)", false),
+    ] {
+        let compile = |d| translator.compile(query, d).unwrap();
+        let (pg, my, lite) = (compile(Dialect::Postgres), compile(Dialect::MySql), compile(Dialect::Sqlite));
+        for (name, result) in [("postgres", db.postgres(&pg)), ("mysql", db.mysql(&my)), ("sqlite", db.sqlite(&lite))] {
+            assert_eq!(result.is_ok(), valid, "{name}: {query}: {result:?}");
+        }
+    }
+}
+
 #[test]
 fn timespan_aggregates() {
     expect_calls(&[

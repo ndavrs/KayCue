@@ -215,7 +215,8 @@ pub(crate) fn bind(
     }
     let output =
         binder.scope.columns.iter().map(|c| OutputColumn { name: c.name.clone(), id: c.id, ty: c.ty }).collect();
-    let plan = Plan { source, scan, steps: binder.steps, output };
+    let mut plan = Plan { source, scan, steps: binder.steps, output };
+    plan.remove_unused_conversions();
     let complete = binder.diagnostics.is_empty() && !binder.scope.uncertain;
     Ok(Bound { plan: complete.then_some(plan), diagnostics: binder.diagnostics, scopes })
 }

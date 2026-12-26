@@ -5,6 +5,8 @@
 //! reject a plan, because a query that is valid on one database must be valid on all.
 
 pub(crate) use crate::ast::{Literal, TextOp};
+use std::collections::BTreeSet;
+
 use crate::types::{ScalarType, TimeUnit};
 
 /// Identifies a column within one plan. Ids are never reused, so names cannot collide.
@@ -17,6 +19,44 @@ pub(crate) struct Plan {
     pub steps: Vec<Step>,
     /// The visible result: a name and the column that supplies it. Ids can repeat.
     pub output: Vec<OutputColumn>,
+}
+
+impl Plan {
+    /// Removes the conversions of stored integers that nothing uses. A value that cannot be converted
+    /// must not fail a query that does not read it, and the databases disagree about whether they
+    /// compute an unused column.
+    pub fn remove_unused_conversions(&mut self) {
+        let mut used: BTreeSet<ColumnId> = self.output.iter().map(|c| c.id).collect();
+        for step in &self.steps {
+            match step {
+                Step::Filter(e) => e.collect_columns(&mut used),
+                Step::Compute(columns) => columns.iter().for_each(|(_, e)| e.collect_columns(&mut used)),
+                Step::Sort(keys) => keys.iter().for_each(|k| k.expr.collect_columns(&mut used)),
+                Step::Limit(_) => {}
+                Step::Aggregate { keys, aggregates } => {
+                    used.extend(keys);
+                    for (_, aggregate) in aggregates {
+                        match aggregate {
+                            Aggregate::Count => {}
+                            Aggregate::CountIf(e)
+                            | Aggregate::CountDistinct(e)
+                            | Aggregate::Sum(e)
+                            | Aggregate::Avg(e)
+                            | Aggregate::AvgTimespan(e)
+                            | Aggregate::Min(e)
+                            | Aggregate::Max(e) => e.collect_columns(&mut used),
+                        }
+                    }
+                }
+            }
+        }
+        for step in &mut self.steps {
+            if let Step::Compute(columns) = step {
+                columns.retain(|(id, e)| !matches!(e.kind, ExprKind::FromUnits { .. }) || used.contains(id));
+            }
+        }
+        self.steps.retain(|step| !matches!(step, Step::Compute(columns) if columns.is_empty()));
+    }
 }
 
 #[derive(Debug)]
@@ -276,6 +316,45 @@ impl Expr {
 
     pub fn is_literal(&self) -> bool {
         matches!(self.kind, ExprKind::Literal(_))
+    }
+
+    /// Adds every column that this expression reads.
+    fn collect_columns(&self, found: &mut BTreeSet<ColumnId>) {
+        match &self.kind {
+            ExprKind::Column(id) => {
+                found.insert(*id);
+            }
+            ExprKind::Literal(_) | ExprKind::Now => {}
+            ExprKind::And(items) | ExprKind::Or(items) | ExprKind::Coalesce(items) | ExprKind::Concat(items) => {
+                items.iter().for_each(|e| e.collect_columns(found));
+            }
+            // The list holds only literals.
+            ExprKind::In { item: e, .. }
+            | ExprKind::Not(e)
+            | ExprKind::FoldCase { text: e, .. }
+            | ExprKind::IsNull(e)
+            | ExprKind::IsEmpty(e)
+            | ExprKind::Negate(e)
+            | ExprKind::ToReal(e)
+            | ExprKind::FromUnits { value: e, .. }
+            | ExprKind::ToUnits { value: e, .. }
+            | ExprKind::TextLength(e) => e.collect_columns(found),
+            ExprKind::Equal { left: a, right: b, .. }
+            | ExprKind::Compare { left: a, right: b, .. }
+            | ExprKind::Text { left: a, right: b, .. }
+            | ExprKind::Arith { left: a, right: b, .. }
+            | ExprKind::AddTime { time: a, span: b }
+            | ExprKind::TimeBetween { left: a, right: b }
+            | ExprKind::Bin { value: a, size: b } => {
+                a.collect_columns(found);
+                b.collect_columns(found);
+            }
+            ExprKind::Between { item: a, low: b, high: c } | ExprKind::If { condition: a, then: b, otherwise: c } => {
+                a.collect_columns(found);
+                b.collect_columns(found);
+                c.collect_columns(found);
+            }
+        }
     }
 
     /// Whether this is a time calculation that uses no columns, so that its value is the same for

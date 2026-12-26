@@ -58,9 +58,11 @@
 //! - A `real` that overflows gives infinity on SQLite, like in Kusto, and an error on the others.
 //! - `dcount()` is exact, and not an estimate.
 //! - Datetimes and timespans have microsecond precision, and not 100 nanoseconds.
-//! - Comparing a column that has [`Storage::Integer`] with a constant, or sorting by it, uses the
-//!   stored integer directly, so that the database can use an index. Therefore, this does not fail
-//!   for a stored value that is outside the supported range.
+//! - Where possible, comparing a column that has [`Storage::Integer`] with a constant, or sorting by
+//!   it, uses the stored integer directly, so that the database can use an index. Such a comparison
+//!   does not notice a stored value that is outside the supported range or, on SQLite, not an
+//!   integer. A computed timespan such as `1h + 5m`, and `==` or `!=` with a value that is not a whole
+//!   number of units, still convert the column.
 //!
 //! # Platform independence
 //!
