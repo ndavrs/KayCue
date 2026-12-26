@@ -574,6 +574,31 @@ fn renamed_columns() {
     );
 }
 
+/// A 64-bit floating-point number cannot hold these timespans exactly.
+#[test]
+fn long_timespans_are_exact() {
+    let table = Table::new("L")
+        .source([CALLS])
+        .column("id", ScalarType::Long)
+        .add(Column::new("us", ScalarType::Timespan).stored_as(Storage::Integer(TimeUnit::Microseconds)));
+    let (schema, policy) = (Schema::new([table]).unwrap(), AccessPolicy::new().allow_all_rows("L"));
+    // All of these need more than 53 bits. The row holds one microsecond.
+    expect_on(
+        &schema,
+        &policy,
+        &[
+            ("L | where id == 2 | project x = datetime(1970-01-01) + (104250d + us)", "9007200000000001us"),
+            ("L | where id == 2 | project x = datetime(9999-12-31) - (3000000d + us)", "-5797785600000001us"),
+            ("L | where id == 2 | project x = datetime(0001-01-01) + (3652058d + us)", "253402214400000001us"),
+            ("L | where id == 2 | project x = datetime(0001-01-01) + timespan(999999.00:00:00.000001)", "24264316800000001us"),
+            (
+                "L | where id == 2 | project x = bin(datetime(9999-12-31T23:59:59.999999), timespan(200000.00:00:00.000001))",
+                "248904403200000018us",
+            ),
+        ],
+    );
+}
+
 #[test]
 fn timespan_aggregates() {
     expect_calls(&[
