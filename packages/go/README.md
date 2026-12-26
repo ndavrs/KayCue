@@ -155,6 +155,21 @@ Events | where input.command contains 'ls' and tolong(input['exit code']) > 0 | 
 - Some conversions make the query fail, because Kusto's documentation does not define their result. Examples are `tostring()` of an object, and `tolong()` of `1.5`.
 - SQLite needs version 3.38 for this. A `Dynamic` column cannot be used in a row filter.
 
+If you know which paths the values usually have, declare them. Autocomplete then suggests them, and hover shows their types:
+
+```go
+kaycue.Table{
+	Columns: []kaycue.Column{{Name: "input", Type: kaycue.Dynamic}},
+	Paths: []kaycue.KnownPath{
+		{Column: "input", Path: "command", Type: kaycue.String},
+		{Column: "input", Path: "exit.code", Type: kaycue.Long},
+		{Column: "input", Path: "items[0].id", Type: kaycue.Long},
+	},
+}
+```
+
+An index stands for every element of an array. Declared paths are only hints: other paths still work, and the results do not change.
+
 ### Rename columns
 
 A column can have a different name in KQL than in the database. Give it a `Source`, which is its name in the database:

@@ -304,6 +304,7 @@ func TestFilterValues(t *testing.T) {
 
 func TestInvalidSchema(t *testing.T) {
 	long := []kaycue.Column{{Name: "a", Type: kaycue.Long}}
+	dynamic := []kaycue.Column{{Name: "a", Type: kaycue.Dynamic}}
 	for name, tables := range map[string]map[string]kaycue.Table{
 		"nil":                 nil,
 		"zero table":          {"T": {}},
@@ -312,6 +313,11 @@ func TestInvalidSchema(t *testing.T) {
 		"no unit":             {"T": {Columns: []kaycue.Column{{Name: "a", Type: kaycue.Timespan}}}},
 		"unknown unit":        {"T": {Columns: []kaycue.Column{{Name: "a", Type: kaycue.DateTime, Unit: "s"}}}},
 		"invalid unit":        {"T": {Columns: []kaycue.Column{{Name: "a", Type: kaycue.DateTime, Unit: "\xff"}}}},
+		"path of no column":   {"T": {Columns: long, Paths: []kaycue.KnownPath{{Column: "b", Path: "c", Type: kaycue.Long}}}},
+		"path in a long":      {"T": {Columns: long, Paths: []kaycue.KnownPath{{Column: "a", Path: "c", Type: kaycue.Long}}}},
+		"invalid path":        {"T": {Columns: dynamic, Paths: []kaycue.KnownPath{{Column: "a", Path: "b c", Type: kaycue.Long}}}},
+		"path without a type": {"T": {Columns: dynamic, Paths: []kaycue.KnownPath{{Column: "a", Path: "b"}}}},
+		"invalid path text":   {"T": {Columns: dynamic, Paths: []kaycue.KnownPath{{Column: "a", Path: "['\xff']", Type: kaycue.Long}}}},
 		"invalid source name": {"T": {Columns: []kaycue.Column{{Name: "a", Type: kaycue.Long, Source: "\xff"}}}},
 		"repeated source":     {"T": {Columns: []kaycue.Column{{Name: "a", Type: kaycue.Long, Source: "b"}, {Name: "b", Type: kaycue.Long}}}},
 		"unit of a long":      {"T": {Columns: []kaycue.Column{{Name: "a", Type: kaycue.Long, Unit: kaycue.Seconds}}}},
@@ -341,6 +347,24 @@ func TestTimesStoredAsIntegers(t *testing.T) {
 	equal(t, out.Columns, []kaycue.Column{
 		{Name: "id", Type: kaycue.Long}, {Name: "ts", Type: kaycue.DateTime}, {Name: "d", Type: kaycue.Timespan},
 	})
+}
+
+func TestKnownPaths(t *testing.T) {
+	k := must(kaycue.New(map[string]kaycue.Table{"Docs": {
+		Columns: []kaycue.Column{{Name: "input", Type: kaycue.Dynamic}},
+		Paths: []kaycue.KnownPath{
+			{Column: "input", Path: "command", Type: kaycue.String},
+			{Column: "input", Path: "exit.code", Type: kaycue.Long},
+			{Column: "input", Path: "['file-path']", Type: kaycue.String},
+		},
+	}}))
+	user := must(k.ForUser(rules{"Docs": kaycue.AllRows()}))
+	found := [][2]string{}
+	for _, item := range must(user.Complete("Docs | where input.", 19)).Items {
+		found = append(found, [2]string{item.InsertText, item.Detail})
+	}
+	equal(t, found, [][2]string{{"command", "string"}, {"exit", "dynamic"}, {"['file-path']", "string"}})
+	equal(t, must(user.Hover("Docs | where input.exit.code", 25)).Title, "code: long")
 }
 
 func TestColumnsWithAnotherNameInTheDatabase(t *testing.T) {

@@ -73,6 +73,19 @@ type Table struct {
 	Source []string
 	// Columns lists the columns in the order in which results show them.
 	Columns []Column
+	// Paths lists paths inside the Dynamic columns. It can be nil.
+	Paths []KnownPath
+}
+
+// KnownPath describes a path that the values of a [Dynamic] column usually have. It only helps
+// [UserQueries.Complete] and [UserQueries.Hover], and changes no query.
+type KnownPath struct {
+	// Column is the KQL name of the column.
+	Column string
+	// Path is written as in a query, but without the column, such as "exit.code" or
+	// "items[0].id". An index stands for every element.
+	Path string
+	Type ColumnType
 }
 
 // ConfigError means that the application made a mistake in the schema, the access rules, or
@@ -183,11 +196,26 @@ func New(tables map[string]Table) (*KayCue, error) {
 			if c.Source != "" {
 				options["source"] = c.Source
 			}
+			paths := [][2]string{}
+			for _, p := range tables[name].Paths {
+				if p.Column == c.Name {
+					paths = append(paths, [2]string{p.Path, string(p.Type)})
+				}
+			}
+			if len(paths) > 0 {
+				options["paths"] = paths
+			}
 			if len(options) > 0 {
 				column = append(column, options)
 			}
 			table.Columns = append(table.Columns, column)
 			texts = append(texts, c.Name, string(c.Type), string(c.Unit), c.Source)
+		}
+		for _, p := range tables[name].Paths {
+			if !slices.ContainsFunc(tables[name].Columns, func(c Column) bool { return c.Name == p.Column }) {
+				return nil, configErrorf("The table '%s' has a path for the unknown column '%s'.", name, p.Column)
+			}
+			texts = append(texts, p.Path, string(p.Type))
 		}
 		if err := checkText(texts...); err != nil {
 			return nil, err
