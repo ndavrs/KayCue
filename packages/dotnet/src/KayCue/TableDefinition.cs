@@ -58,13 +58,16 @@ public enum TimeUnit
 /// Describes a column of a table. Tuples such as <c>("id", ColumnType.Long)</c> and
 /// <c>("ts", ColumnType.DateTime, TimeUnit.Milliseconds)</c> convert to this type implicitly.
 /// </summary>
-/// <param name="Name">The name, which must match the database exactly.</param>
+/// <param name="Name">The KQL name. Without a <paramref name="Source"/>, it must match the database exactly.</param>
 /// <param name="Type">The KQL type.</param>
 /// <param name="Unit">
 /// Means that the database stores a datetime or timespan as an integer number of units. For a datetime, the number
 /// counts from 1970-01-01 UTC. If it is null, the column has the database's own type.
 /// </param>
-public readonly record struct ColumnDefinition(string Name, ColumnType Type, TimeUnit? Unit = null)
+/// <param name="Source">
+/// The name in the database. If it is null, it is the same as the KQL name. Access rules always use the KQL name.
+/// </param>
+public readonly record struct ColumnDefinition(string Name, ColumnType Type, TimeUnit? Unit = null, string? Source = null)
 {
     /// <summary>Describes a column that has the database's own type.</summary>
     public static implicit operator ColumnDefinition((string Name, ColumnType Type) column) => new(column.Name, column.Type);
@@ -86,18 +89,19 @@ public sealed class TableDefinition
     /// The name in the database, such as <c>["public", "events"]</c>. The default is the table's KQL name.
     /// </param>
     /// <exception cref="KayCueConfigException">A list or a name is null.</exception>
-    [OverloadResolutionPriority(1)]
     public TableDefinition(IEnumerable<(string Name, ColumnType Type)> columns, IEnumerable<string>? source = null)
         : this(columns?.Select(column => (ColumnDefinition)column)!, source)
     {
     }
 
-    /// <summary>Describes a table that has datetimes or timespans which the database stores as integers.</summary>
+    /// <summary>Describes a table that has columns with a unit or a source.</summary>
     /// <param name="columns">The columns, in order. The names must match the database exactly.</param>
     /// <param name="source">
     /// The name in the database, such as <c>["public", "events"]</c>. The default is the table's KQL name.
     /// </param>
     /// <exception cref="KayCueConfigException">A list or a name is null.</exception>
+    // Lets a list mix tuples and `new(...)`, because both constructors would otherwise fit some lists.
+    [OverloadResolutionPriority(1)]
     public TableDefinition(IEnumerable<ColumnDefinition> columns, IEnumerable<string>? source = null)
     {
         _columns = Wire.Copy(columns, "The list of columns");
@@ -105,6 +109,10 @@ public sealed class TableDefinition
         foreach (var column in _columns)
         {
             Wire.Text(column.Name, "The name of a column");
+            if (column.Source is not null)
+            {
+                Wire.Text(column.Source, "The source of a column");
+            }
         }
         foreach (var part in _source ?? [])
         {
@@ -118,15 +126,22 @@ public sealed class TableDefinition
         writer.WriteString("name", name);
         writer.WriteStrings("source", _source ?? [name]);
         writer.WriteStartArray("columns");
-        foreach (var (column, type, unit) in _columns)
+        foreach (var (column, type, unit, columnSource) in _columns)
         {
             writer.WriteStartArray();
             writer.WriteStringValue(column);
             writer.WriteStringValue(Wire.Name(type));
-            if (unit is { } value)
+            if (unit is not null || columnSource is not null)
             {
                 writer.WriteStartObject();
-                writer.WriteString("unit", Wire.Name(value));
+                if (unit is { } value)
+                {
+                    writer.WriteString("unit", Wire.Name(value));
+                }
+                if (columnSource is not null)
+                {
+                    writer.WriteString("source", columnSource);
+                }
                 writer.WriteEndObject();
             }
             writer.WriteEndArray();

@@ -140,6 +140,19 @@ SQLite has no datetime type. KayCue reads text such as `2024-01-31`, `2024-01-31
 
 Some comparisons cannot use an index: `string` and `real` columns on MySQL, and `real` columns and `datetime` columns without a unit on SQLite. For large tables, use a `long` column, or a `datetime` with a unit, in `Where`.
 
+### Rename columns
+
+A column can have a different name in KQL than in the database. Give it a `Source`, which is its name in the database:
+
+```csharp
+new TableDefinition([
+    new("level", ColumnType.String, Source: "log_severity"),
+    new("duration", ColumnType.TimeSpan, TimeUnit.Milliseconds, Source: "duration_ms"),
+])
+```
+
+Queries, results, error messages, and access rules use only the KQL name. Two columns of a table cannot have the same source, because hiding one of them would leave its data visible in the other.
+
 ### Read the results
 
 `Compile` also returns `Columns`, which lists the name and KQL type of each result column. The drivers return some types in their own way:
