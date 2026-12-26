@@ -1,5 +1,0 @@
-# Built by `cargo xtask dist`, and copied here by `go generate`.
-/kaycue.wasm
-/LICENSE
-/NOTICE
-/THIRD_PARTY_LICENSES.txt

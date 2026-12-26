@@ -1,6 +1,0 @@
-<Solution>
-  <Project Path="src/KayCue/KayCue.csproj" />
-  <Project Path="tests/KayCue.Tests/KayCue.Tests.csproj" />
-  <Project Path="tests/KayCue.DatabaseTests/KayCue.DatabaseTests.csproj" />
-  <Project Path="examples/Query/Query.csproj" />
-</Solution>

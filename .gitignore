@@ -1,9 +1,0 @@
-/target
-node_modules
-/packages/node/src/kaycue.wasm
-*.tgz
-/packages/node/LICENSE
-/packages/node/NOTICE
-/packages/node/THIRD_PARTY_LICENSES.txt
-/dist
-/.github/release-check/java/target
