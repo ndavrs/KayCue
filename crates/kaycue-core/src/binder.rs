@@ -66,7 +66,7 @@ pub(crate) fn check_policy(schema: &Schema, policy: &AccessPolicy) -> Result<(),
             )));
         }
         for column in columns {
-            if !schema.tables[name].columns.iter().any(|(c, _)| c == column) {
+            if !schema.tables[name].columns.iter().any(|(c, ..)| c == column) {
                 return Err(ConfigError(format!("The access policy hides an unknown column '{column}' in '{name}'.")));
             }
         }
@@ -88,7 +88,7 @@ pub(crate) fn check_policy(schema: &Schema, policy: &AccessPolicy) -> Result<(),
 /// Scan columns are numbered in schema order, so a column's id is its position in the table.
 fn policy_filter(filter: &RowFilter, table: &Table) -> Result<Expr, ConfigError> {
     let column = |name: &String| {
-        let position = table.columns.iter().position(|(c, _)| c == name);
+        let position = table.columns.iter().position(|(c, ..)| c == name);
         let id = position
             .ok_or_else(|| ConfigError(format!("A row filter uses an unknown column '{name}' in '{}'.", table.name)))?;
         Ok(Box::new(Expr::new(ExprKind::Column(id), table.columns[id].1)))
@@ -153,7 +153,7 @@ pub(crate) fn bind(
         if let Some(table) = table {
             source.clone_from(&table.source);
             let hidden = policy.hidden.get(&table.name);
-            for (id, (column, ty)) in table.columns.iter().enumerate() {
+            for (id, (column, ty, _)) in table.columns.iter().enumerate() {
                 scan.push(ScanColumn { id, name: column.clone(), ty: *ty });
                 binder.column_costs.push(1);
                 if !hidden.is_some_and(|h| h.contains(column)) {

@@ -76,7 +76,7 @@ pub use assist::{CompletionItem, CompletionKind, Completions, Hover};
 pub use diagnostic::{Diagnostic, DiagnosticCode, Span};
 pub use schema::{AccessPolicy, ConfigError, RowFilter, Schema, Table};
 pub use sql::Dialect;
-pub use types::{ScalarType, Value};
+pub use types::{ScalarType, Storage, TimeUnit, Value};
 
 /// The longest query text that KayCue accepts, in bytes.
 pub const MAX_QUERY_BYTES: usize = 64 * 1024;

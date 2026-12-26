@@ -165,3 +165,11 @@ API shape for each wrapper:
 
 - [ ] Run the full local suite: `cargo fmt --all --check`, clippy, `cargo test`, the database tests against Docker, the conformance check, and every wrapper's tests that the local machine can run. List the wrappers that could only be checked in CI.
 - [ ] Push the branch, open a pull request, wait for CI, fix failures, and merge once it is green.
+
+## Handoff (2026-12-26)
+
+Work moved to a cloud session, which has Postgres and MySQL available, so the database tests can run there.
+
+- Task 1: the code and tests are written and committed, but `cargo test` has not been run yet. Start by running it, then commit any fixes. Then continue with Task 2.
+- The execution ledger (`.superpowers/sdd/…/progress.md`) is git-ignored and stayed on the local machine. Use this section and `git log` instead.
+- Approach: native execution (one session implements every task, then one fresh reviewer checks the whole branch). Merge the pull request once CI is green, then start branch 2 (column renaming). Ask the user before starting it, because they have not yet confirmed that it is in scope.

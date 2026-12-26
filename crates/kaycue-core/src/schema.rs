@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use crate::types::{ScalarType, Value};
+use crate::types::{ScalarType, Storage, Value};
 
 /// A mistake in the schema or the access policy. This is the application's error, not the
 /// user's, so applications should log it and not show it to users.
@@ -38,7 +38,7 @@ pub(crate) fn check_column_name(name: &str) -> Result<(), &'static str> {
 pub struct Table {
     pub(crate) name: String,
     pub(crate) source: Vec<String>,
-    pub(crate) columns: Vec<(String, ScalarType)>,
+    pub(crate) columns: Vec<(String, ScalarType, Storage)>,
 }
 
 impl Table {
@@ -57,8 +57,14 @@ impl Table {
     /// Adds a column. The name must match the database exactly.
     ///
     /// See the crate documentation for the database types that each [`ScalarType`] supports.
-    pub fn column(mut self, name: impl Into<String>, ty: ScalarType) -> Self {
-        self.columns.push((name.into(), ty));
+    pub fn column(self, name: impl Into<String>, ty: ScalarType) -> Self {
+        self.stored_column(name, ty, Storage::Native)
+    }
+
+    /// Adds a column whose database type differs from the default for its type, such as a
+    /// datetime stored as an integer number of milliseconds since 1970-01-01 UTC.
+    pub fn stored_column(mut self, name: impl Into<String>, ty: ScalarType, storage: Storage) -> Self {
+        self.columns.push((name.into(), ty, storage));
         self
     }
 
@@ -74,12 +80,23 @@ impl Table {
             return fail("At least one column is required.".into());
         }
         let mut seen = BTreeSet::new();
-        for (name, ty) in &self.columns {
+        for (name, ty, storage) in &self.columns {
             if let Err(message) = check_column_name(name) {
                 return fail(format!("Column '{name}': {message}"));
             }
-            if *ty == ScalarType::Timespan {
-                return fail(format!("Column '{name}': Table columns cannot have the type timespan."));
+            match (ty, storage) {
+                (ScalarType::Timespan, Storage::Native) => {
+                    return fail(format!(
+                        "Column '{name}': A timespan column must be stored as an integer number of seconds, \
+                         milliseconds, or microseconds."
+                    ));
+                }
+                (ScalarType::DateTime | ScalarType::Timespan, _) | (_, Storage::Native) => {}
+                (_, Storage::Integer(_)) => {
+                    return fail(format!(
+                        "Column '{name}': Only datetime and timespan columns can be stored as a number of units."
+                    ));
+                }
             }
             if !seen.insert(name) {
                 return fail(format!("Column '{name}' is declared twice."));

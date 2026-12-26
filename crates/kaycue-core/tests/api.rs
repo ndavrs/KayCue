@@ -146,6 +146,35 @@ fn invalid_schemas_are_rejected() {
 }
 
 #[test]
+fn stored_columns_are_checked() {
+    use ScalarType::{DateTime, Long, String, Timespan};
+    let table = |t: Table| Schema::new([t]).map_err(|e| e.to_string());
+    let fails = |t: Table, text: &str| {
+        let message = table(t).unwrap_err();
+        assert!(message.contains("Column 'd'") && message.contains(text), "{message}");
+    };
+    fails(Table::new("T").stored_column("d", Long, Storage::Integer(TimeUnit::Milliseconds)), "datetime");
+    fails(Table::new("T").column("d", Timespan), "milliseconds");
+    fails(Table::new("T").stored_column("d", String, Storage::Integer(TimeUnit::Seconds)), "datetime");
+    assert!(table(Table::new("T").stored_column("ts", DateTime, Storage::Integer(TimeUnit::Milliseconds))).is_ok());
+    assert!(table(Table::new("T").stored_column("d", Timespan, Storage::Integer(TimeUnit::Seconds))).is_ok());
+    assert!(table(Table::new("T").stored_column("ts", DateTime, Storage::Native)).is_ok());
+}
+
+#[test]
+fn row_filters_cannot_use_stored_columns() {
+    let schema = Schema::new([Table::new("T")
+        .column("id", ScalarType::Long)
+        .stored_column("ts", ScalarType::DateTime, Storage::Integer(TimeUnit::Milliseconds))
+        .stored_column("d", ScalarType::Timespan, Storage::Integer(TimeUnit::Milliseconds))])
+    .unwrap();
+    for column in ["ts", "d"] {
+        let policy = AccessPolicy::new().allow_rows("T", RowFilter::equals(column, 5));
+        assert!(Translator::new(&schema, &policy).is_err(), "{column}");
+    }
+}
+
+#[test]
 fn user_text_never_reaches_the_sql() {
     let query = r#"Events | where name == "x'; DROP TABLE t; --" | extend ["a\"b`c?$1"] = 1"#;
     let postgres = with(|t| t.compile(query, Dialect::Postgres)).unwrap();
