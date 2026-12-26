@@ -278,6 +278,10 @@ def test_row_filters_accept_lists_and_common_mappings() -> None:
         {"T": {"columns": {"a": {"type": "datetime", "unit": 1000}}}},
         {"T": {"columns": {"a": {"type": "datetime", "unit": "s"}}}},
         {"T": {"columns": {"a": {"type": "timespan"}}}},
+        {"T": {"columns": {"a": {"type": "long", "source": None}}}},
+        {"T": {"columns": {"a": {"type": "long", "source": ["b"]}}}},
+        {"T": {"columns": {"a": {"type": "long", "source": ""}}}},
+        {"T": {"columns": {"a": {"type": "long", "source": "b"}, "b": "long"}}},
         {"T": {"columns": {"a": "long"}, "sorce": "t"}},
         {"T": {"columns": {"a": "long"}, "source": [1]}},
         {"T": {"columns": {"a": "long"}, "source": None}},
@@ -300,6 +304,25 @@ def test_reads_datetimes_and_timespans_that_are_stored_as_integers() -> None:
     )
     assert query.params == (1704067200000, 60)
     assert [c.type for c in query.columns] == ["long", "datetime", "timespan"]
+
+
+def test_columns_can_have_another_name_in_the_database() -> None:
+    calls = KayCue(
+        tables={
+            "Calls": {
+                "columns": {
+                    "level": {"type": "string", "source": "severity"},
+                    "ts": {"type": "datetime", "unit": "seconds", "source": "created"},
+                }
+            }
+        }
+    )
+    user = calls.for_user(tables={"Calls": {"where": {"level": "error"}}})
+    query = user.compile("Calls | where ts > datetime(2024-01-01)", "postgres")
+    assert [c.name for c in query.columns] == ["level", "ts"]
+    assert 't."severity"' in query.sql and 't."created"' in query.sql
+    with pytest.raises(KayCueConfigError):
+        calls.for_user(tables={"Calls": {"where": {"severity": "error"}}})
 
 
 def test_rejects_arguments_of_the_wrong_type() -> None:
