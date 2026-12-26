@@ -20,9 +20,20 @@ module KayCue
         {
           name:,
           source: source.map { |part| name_text(part, "#{what}: 'source'") },
-          columns: columns.map { |column, type| [column, name_text(type, "#{what}: the type of '#{column}'")] },
+          columns: columns.map { |name, column| column(name, column, "#{what}: the column '#{name}'") },
         }
       end
+    end
+
+    # A column is the name of its type, or a hash that also has the unit of a stored integer.
+    def column(name, column, what)
+      return [name, name_text(column, what)] unless Hash === column
+
+      column = options(column, %w[type unit], what)
+      type = name_text(column["type"], "#{what}: 'type'")
+      return [name, type] unless column.key?("unit")
+
+      [name, type, { unit: name_text(column["unit"], "#{what}: 'unit'") }]
     end
 
     def access(tables)

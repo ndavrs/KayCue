@@ -3,7 +3,7 @@
 # `rake test:types` runs this with a check that compares every call with sig/kaycue.rbs.
 require "kaycue"
 
-schema = KayCue::Schema.new(tables: { T: { source: "t", columns: { "id" => :long, v: "real" } } })
+schema = KayCue::Schema.new(tables: { T: { source: "t", columns: { "id" => :long, v: "real", ts: { type: :datetime, unit: :seconds } } } })
 user = schema.for_user(tables: { "T" => { where: { id: [1, 2] }, hide: [:id] } }, max_rows: 10)
 schema.for_user(tables: { T: { all_rows: true } })
 schema.session_setup(:postgres)
