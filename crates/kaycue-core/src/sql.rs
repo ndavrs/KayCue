@@ -536,11 +536,11 @@ impl Writer {
                 format!("({l} {symbol} {r})")
             }
             ExprKind::AddTime { time, span } => {
-                let (time, span) = (self.value(time), self.value(span));
+                let time = self.value(time);
                 if postgres {
-                    format!("({time} + {span} * INTERVAL '1 microsecond')")
+                    format!("({time} + {})", self.interval(span))
                 } else {
-                    format!("({time} + INTERVAL {span} MICROSECOND)")
+                    format!("({time} + INTERVAL {} MICROSECOND)", self.value(span))
                 }
             }
             ExprKind::TimeBetween { left, right } => {
@@ -561,6 +561,24 @@ impl Writer {
             ExprKind::TextLength(inner) => format!("CHAR_LENGTH({})", self.text(inner)),
             ExprKind::Concat(items) => call("CONCAT", items.iter().map(|i| self.text(i)).collect()),
         }
+    }
+
+    /// Converts a timespan to a Postgres interval.
+    fn interval(&mut self, span: &Expr) -> String {
+        // Postgres multiplies an interval by a 64-bit floating-point number, which holds every
+        // integer up to 2^53.
+        const MAX_EXACT: u64 = 1 << 53;
+        let literal = match &span.kind {
+            ExprKind::Negate(inner) => &inner.kind,
+            kind => kind,
+        };
+        if matches!(literal, ExprKind::Literal(Literal::Timespan(v)) if v.unsigned_abs() <= MAX_EXACT) {
+            return format!("{} * INTERVAL '1 microsecond'", self.value(span));
+        }
+        // An hour is a multiple of 2^10 microseconds, so the product needs at most 53 bits for
+        // every 64-bit timespan. The remainder is always small.
+        let (hours, rest) = (self.value(span), self.value(span));
+        format!("(({hours} / 3600000000) * INTERVAL '1 hour' + ({rest} % 3600000000) * INTERVAL '1 microsecond')")
     }
 
     fn stored_time(&mut self, value: &Expr, unit: TimeUnit, ty: ScalarType) -> String {
@@ -626,8 +644,8 @@ impl Writer {
     fn bin(&mut self, value: &Expr, size: &Expr) -> String {
         match (value.ty, self.is_postgres()) {
             (ScalarType::DateTime, true) => {
-                let (s, v) = (self.value(size), self.value(value));
-                format!("date_bin({s} * INTERVAL '1 microsecond', {v}, TIMESTAMPTZ '0001-01-01 00:00:00+00')")
+                let (s, v) = (self.interval(size), self.value(value));
+                format!("date_bin({s}, {v}, TIMESTAMPTZ '0001-01-01 00:00:00+00')")
             }
             (ScalarType::DateTime, false) => {
                 let (v, w, s) = (self.value(value), self.value(value), self.value(size));

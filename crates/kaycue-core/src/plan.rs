@@ -269,7 +269,7 @@ impl Expr {
             ExprKind::Between { item, low, high } => {
                 repeat(&[(1, checked(item)), (1, checked(low)), (1, checked(high))])
             }
-            ExprKind::AddTime { time, span } => time.cost.saturating_add(span.cost),
+            ExprKind::AddTime { time, span } => repeat(&[(1, time.cost), (2, span.cost)]),
             ExprKind::Bin { value, size } if size.ty == ScalarType::Real => repeat(&[(5, value.cost), (6, size.cost)]),
             ExprKind::Bin { value, size } => repeat(&[(3, value.cost), (3, size.cost)]),
             ExprKind::If { condition, then, otherwise } => {
