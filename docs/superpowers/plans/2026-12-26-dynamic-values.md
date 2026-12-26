@@ -15,9 +15,12 @@ wrapper.
 - [x] An error that names the conversion for every operator that needs one.
 - [x] A test of about 60 JSON values with every conversion on every database, and a JSON query through each driver.
 
+## Second pull request
+
+- [x] Search the documentation for operators on a dynamic value without a conversion.
+- [x] Equality with text and Boolean literals, and text operators. All others keep the error that names the function.
+
 ## Later
 
-- [ ] Implicit conversion. It starts with the comparisons that the documentation defines. Each one needs a rule for
-      every JSON type, like the table in the spec.
 - [ ] Known paths for autocomplete and hover. The schema, the protocol, and every wrapper declare them. A test must
       show that the paths of a hidden column never appear.

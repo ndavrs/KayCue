@@ -526,6 +526,7 @@ impl Writer {
             ExprKind::IsNull(inner) => format!("({} IS NULL)", self.value(inner)),
             ExprKind::Path { base, steps } => self.path(base, steps),
             ExprKind::Convert(inner) => self.convert(inner, e.ty),
+            ExprKind::Scalar(inner) => self.scalar(inner, e.ty),
             ExprKind::IsEmpty(inner) if inner.ty == ScalarType::Dynamic => self.empty_json(inner),
             ExprKind::IsEmpty(inner) => format!("({} = '')", self.text(inner)),
             ExprKind::Negate(inner) => format!("(- {})", self.operand(inner)),

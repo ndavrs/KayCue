@@ -210,6 +210,75 @@ fn paths() {
     assert!(failures.is_empty(), "{}\n{}", failures.len(), failures.join("\n"));
 }
 
+/// Operators that work without a conversion. `!` means that the query fails.
+#[test]
+fn implicit_conversions() {
+    let mut db = connect_with(&[]);
+    let mut failures = Vec::new();
+    let conditions = [
+        "j.v == 'ls'",
+        "'ls' != k.v",
+        "j.v =~ 'LS'",
+        "k.v !~ 'LS'",
+        "j.v in ('ls', 'x')",
+        "j.v !in ('ls', 'x')",
+        "k.v in~ ('LS')",
+        "j.v contains 'S'",
+        "k.v startswith_cs 'l'",
+        "j.v !endswith 's'",
+        "j.v == true",
+        "false != k.v",
+    ];
+    // No result is null.
+    for (json, expected) in [
+        (
+            r#""ls""#,
+            ["true", "false", "true", "false", "true", "false", "true", "true", "true", "false", "false", "true"],
+        ),
+        (
+            r#""LS""#,
+            ["false", "true", "true", "false", "false", "true", "true", "true", "false", "false", "false", "true"],
+        ),
+        (
+            r#""ls ""#,
+            ["false", "true", "false", "true", "false", "true", "false", "true", "true", "true", "false", "true"],
+        ),
+        (
+            "null",
+            ["false", "true", "false", "true", "false", "true", "false", "false", "false", "true", "false", "true"],
+        ),
+        (
+            "true",
+            ["false", "true", "false", "true", "false", "true", "false", "false", "false", "true", "true", "true"],
+        ),
+        (
+            "false",
+            ["false", "true", "false", "true", "false", "true", "false", "true", "false", "true", "false", "false"],
+        ),
+        ("5", ["false", "true", "false", "true", "false", "true", "false", "false", "false", "true", "!", "!"]),
+        ("1.5", ["false", "true", "false", "true", "false", "true", "false", "false", "false", "true", "!", "!"]),
+        (r#""5""#, ["false", "true", "false", "true", "false", "true", "false", "false", "false", "true", "!", "!"]),
+        (r#""true""#, ["false", "true", "false", "true", "false", "true", "false", "false", "false", "true", "!", "!"]),
+        (
+            r#""""#,
+            ["false", "true", "false", "true", "false", "true", "false", "false", "false", "true", "false", "true"],
+        ),
+        ("{}", ["false", "true", "false", "true", "false", "true", "false", "!", "!", "!", "false", "true"]),
+        (r#"["ls"]"#, ["false", "true", "false", "true", "false", "true", "false", "!", "!", "!", "false", "true"]),
+    ] {
+        replace_rows(&mut db, &[&format!(r#"{{"v": {json}}}"#)]);
+        for (condition, expected) in conditions.iter().zip(expected) {
+            let query = format!("J | project x = {condition}");
+            let expected = Some(expected).filter(|e| *e != "!");
+            failures.extend(check(&mut db, &query, expected));
+            // A condition in `where` uses simpler SQL.
+            let count = expected.map(|e| if e == "true" { "1" } else { "0" });
+            failures.extend(check(&mut db, &format!("J | where {condition} | count"), count));
+        }
+    }
+    assert!(failures.is_empty(), "{}\n{}", failures.len(), failures.join("\n"));
+}
+
 #[test]
 fn empty_values() {
     let mut db = connect_with(&[r#""""#, r#"" ""#, "[]", "{}", "0", "null", r#""null""#]);

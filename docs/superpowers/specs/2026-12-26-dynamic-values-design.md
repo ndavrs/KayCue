@@ -1,6 +1,6 @@
 # JSON values (`dynamic`)
 
-Date: 2026-12-26 · Status: implemented except for implicit conversion and known paths, to be reviewed in the pull request
+Date: 2026-12-26 · Status: implemented except for known paths
 
 ## Goal
 
@@ -125,10 +125,30 @@ They fail there, and Postgres can return a result.
 
 ### Implicit conversion
 
-Not in this version. Every operator on a dynamic value is rejected, and the error names the function:
-`Convert this dynamic value with tolong() first.` Kusto's analyzer accepts some of them, but the documentation does
-not say how a comparison treats a value of another type. Only `value.key == "text"` appears in it. Accepting
-an operator later does not break any query.
+Microsoft's KQL documentation (671 pages) uses a dynamic value without a conversion in three ways, and otherwise says
+to convert it before a comparison:
+
+- `DynamicColumn.SomeKey == "Rare value"` (best practices)
+- `asset.properties.system_tags contains "admin_tier_0"` (graph sample data)
+- `user.properties.admincount == false` (graph sample data)
+
+KayCue accepts these and their direct relatives:
+
+| Operators | Other side | Meaning |
+|---|---|---|
+| `==`, `!=`, `=~`, `!~`, `in`, `!in`, `in~`, `!in~` | text literals | A JSON string is compared as text. No other value equals the text. |
+| `contains`, `startswith`, `endswith`, and their variants | any string | The same as `tostring()` on the left side, so an object or array fails. |
+| `==`, `!=` | `true` or `false` | A JSON Boolean is compared. Null and other text or objects equal neither. A number, and text that looks like a number or Boolean fail. |
+
+As for other types, null equals no value, so `!=` is true for a missing part.
+
+Kusto reads some JSON strings as numbers, dates, timespans, or GUIDs. How it compares those with text is not
+documented. Therefore, a text literal that looks like one of these, or like `null`, `true`, or JSON, needs an explicit
+`tostring()`. This is decided when the query is compiled, so `input.command == 'ls'` never fails in the database.
+
+Every other operator is rejected, and the error names the function: `Convert this dynamic value with tolong() first.`
+This includes `j.a > 5` and `j.a == 5`, which the analyzer accepts, but the documentation does not define for a value that is
+not a number.
 
 `summarize by`, `distinct`, `sort`, `top`, and `dcount` reject a dynamic value with a hint to use `tostring()`. This
 includes `distinct *` on a table with a visible dynamic column.
@@ -137,7 +157,7 @@ includes `distinct *` on a table with a visible dynamic column.
 
 - `isnull`, `isnotnull`, `isempty`, and `isnotempty` accept dynamic values. `isempty` is true for null and `""`.
 - `coalesce` and `iff` accept dynamic values if all results are dynamic.
-- Text operators, `strlen`, and `strcat` accept `tostring(...)`, and not a bare dynamic value.
+- `strlen` and `strcat` accept `tostring(...)`, and not a bare dynamic value.
 - `parse_json` and `todynamic` stay rejected. Postgres fails on invalid JSON, and Kusto does not. Versions before
   Postgres 16 have no test for valid JSON.
 

@@ -189,19 +189,22 @@ fn dynamic_values_must_be_converted() {
         ("where input.a", "tobool"),
         ("where not(input.a)", "tobool"),
         ("where input.a and id == 1", "tobool"),
-        ("where input.a == 'x'", "tostring"),
+        ("where input.a == id", "tolong"),
+        ("where input.a == tostring(input.b)", "tostring"),
+        ("where input.a == (id == 1)", "tobool"),
+        ("where input.a > 5", "tolong"),
+        ("where input.a == 5", "tolong"),
         ("where 5 < input.a", "tolong"),
         ("where input.a != 1.5", "toreal"),
-        ("where input.a == true", "tobool"),
         ("where input.a == input.b", "tostring"),
-        ("where input.a in ('x')", "tostring"),
+        ("where input.a in ('x', '5')", "tostring"),
+        ("where input.a in ('5', 'x')", "tostring"),
         ("where input.a in (1)", "tolong"),
-        ("where input.a in~ ('x')", "tostring"),
+        ("where input.a in~ ('TRUE')", "tostring"),
+        ("where input.a in (true)", "tobool"),
         ("where input.a between (1 .. 2)", "tolong"),
         ("where id between (input.a .. 2)", "tolong"),
-        ("where input.a contains 'x'", "tostring"),
         ("where 'x' startswith input.a", "tostring"),
-        ("where input.a =~ 'x'", "tostring"),
         ("extend x = input.a + 1", "tolong"),
         ("extend x = -input.a", "tolong"),
         ("extend x = strlen(input)", "tostring"),
@@ -226,6 +229,52 @@ fn dynamic_values_must_be_converted() {
     assert!(message("extend x = tostring(id)").contains("converts only dynamic values"));
     assert!(message("extend x = parse_json('1')").contains("not supported"));
     assert!(message("extend x = todynamic('1')").contains("not supported"));
+}
+
+/// Kusto may read these as another type, so it could compare them in another way.
+#[test]
+fn text_that_looks_like_another_type_needs_a_conversion() {
+    let rejected = |text: &str| {
+        let errors = with(|t| t.check(&format!("Docs | where input.a == '{text}'")));
+        errors.first().is_some_and(|e| e.message.contains("tostring()"))
+    };
+    for text in [
+        "",
+        " ",
+        "5",
+        "-5",
+        "+5",
+        " 5 ",
+        "1.5",
+        ".5",
+        "1e3",
+        "0x1F",
+        "true",
+        "True",
+        "null",
+        "NaN",
+        "-inf",
+        "2024-01-01",
+        "2024-01-01T10:30:00Z",
+        "2024-01-01 10:30",
+        "01/02/2024",
+        "10:30:00",
+        "1.02:03:04",
+        "1d",
+        "10ms",
+        "74be27de-1e4e-49d9-b579-fe0b331d3642",
+        "{",
+        "{}",
+        "[1]",
+        "\"x\"",
+    ] {
+        assert!(rejected(text), "{text}");
+    }
+    for text in
+        ["x", "ls -la", "Rare value", "admin_tier_0", "3 items", "5 GB", "-rf", "a1", "yes", "é", "/bin/sh", "nullable"]
+    {
+        assert!(!rejected(text), "{text}");
+    }
 }
 
 #[test]
@@ -291,6 +340,13 @@ fn editors_do_not_confuse_keys_with_columns() {
     {
         assert!(complete(query).is_empty(), "{query}");
     }
+    for query in ["Docs | where input ^", "Docs | where input.a ^", "Docs | where id == 1 and input['a b'][-1].c[0] ^"]
+    {
+        let found = complete(query);
+        assert!(found.contains(&"==".into()) && found.contains(&"contains".into()), "{query}: {found:?}");
+        assert!(!found.contains(&"<".into()) && !found.contains(&"between".into()), "{query}: {found:?}");
+    }
+    assert!(complete("Docs | where input.a == 'x' ^").contains(&"and".to_owned()));
     assert!(complete("Docs | where tostring(in^").contains(&"input".to_owned()));
     assert_eq!(hover("Docs | where isnull(inp^ut.id)").as_deref(), Some("input: dynamic"));
     assert_eq!(hover("Docs | where isnull(input.i^d)"), None);

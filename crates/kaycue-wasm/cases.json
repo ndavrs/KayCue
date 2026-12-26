@@ -441,15 +441,15 @@
           }
         ],
         "method": "check",
-        "query": "Docs | where input.command == 'é'"
+        "query": "Docs | where input.n > 5 or input.command == 'é'"
       },
       "response": {
         "diagnostics": [
           {
             "code": "type_mismatch",
-            "message": "Convert this dynamic value with tostring() first.",
+            "message": "Convert this dynamic value with tolong() first.",
             "span": {
-              "end": 26,
+              "end": 20,
               "start": 13
             }
           }

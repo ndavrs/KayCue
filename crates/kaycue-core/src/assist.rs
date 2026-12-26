@@ -209,8 +209,23 @@ fn expects_operand(tokens: &[Token]) -> bool {
     }
 }
 
+/// Removes a path such as `.a['b'][0]` from the end, so that the name before it is last.
+fn without_path(mut tokens: &[Token]) -> &[Token] {
+    while let Some(last) = tokens.len().checked_sub(1) {
+        let start = if tokens[last].is("]") {
+            tokens.iter().rposition(|t| t.is("[")).unwrap_or(0)
+        } else if is_path_key(tokens, last) {
+            last - usize::from(tokens[last - 1].is("."))
+        } else {
+            break;
+        };
+        tokens = &tokens[..start];
+    }
+    tokens
+}
+
 fn comparisons(tokens: &[Token], scope: &Scope) -> Vec<CompletionItem> {
-    let column = match tokens {
+    let column = match without_path(tokens) {
         // A column on the right of a comparison is followed by `and` or `or`.
         [.., before, Token { tok: Tok::Ident { name, .. }, .. }]
             if matches!(before.keyword(), Some("and" | "or")) || before.is("(") =>
@@ -222,7 +237,8 @@ fn comparisons(tokens: &[Token], scope: &Scope) -> Vec<CompletionItem> {
     };
     let word_operators = || entries(CompletionKind::Keyword, catalog::comparison_words());
     match column.map(|c| c.ty) {
-        Some(ScalarType::String) => words(&["==", "!=", "=~", "!~"])
+        // Without a conversion, a dynamic value works only like text or a Boolean.
+        Some(ScalarType::String | ScalarType::Dynamic) => words(&["==", "!=", "=~", "!~"])
             .chain(word_operators().filter(|e| e.label != "between"))
             .chain(words(&[
                 "!in",
@@ -235,8 +251,6 @@ fn comparisons(tokens: &[Token], scope: &Scope) -> Vec<CompletionItem> {
                 "!endswith_cs",
             ]))
             .collect(),
-        // A dynamic value must be converted before it can be compared.
-        Some(ScalarType::Dynamic) => Vec::new(),
         Some(ScalarType::Bool) => words(&["and", "or", "==", "!="]).collect(),
         Some(_) => words(&["==", "!=", "<", "<=", ">", ">="])
             .chain(word_operators().filter(|e| e.label == "in" || e.label == "between"))

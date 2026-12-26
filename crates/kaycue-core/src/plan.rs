@@ -260,6 +260,13 @@ pub(crate) enum ExprKind {
     ///   unless it is 0. A fraction, and a string that looks like a number or differs from `true`
     ///   and `false` only in case or spaces fail. The rest gives null.
     Convert(Box<Expr>),
+    /// The value of a `dynamic` for a comparison without a conversion, as a `string` or `bool`.
+    ///
+    /// - `string`: the text if the value is a string, and null for everything else.
+    /// - `bool`: a Boolean is itself. A number, and a string that looks like a number or a Boolean
+    ///   make the query fail, because Kusto's documentation does not say how it compares them.
+    ///   Everything else is null.
+    Scalar(Box<Expr>),
     /// Counts Unicode code points. A null counts as an empty string.
     TextLength(Box<Expr>),
     /// A null counts as an empty string.
@@ -305,7 +312,8 @@ impl Expr {
                 let indexes = steps.iter().filter(|s| matches!(s, PathStep::Index(_))).count() as u64;
                 repeat(&[(1 + indexes, base.cost)])
             }
-            ExprKind::Convert(e) => repeat(&[(crate::sql::CONVERT_COPIES, e.cost)]),
+            ExprKind::Scalar(e) if ty == ScalarType::String => repeat(&[(2, e.cost)]),
+            ExprKind::Convert(e) | ExprKind::Scalar(e) => repeat(&[(crate::sql::CONVERT_COPIES, e.cost)]),
             ExprKind::IsEmpty(e) => repeat(&[(2, e.cost)]),
             ExprKind::Not(e) | ExprKind::IsNull(e) | ExprKind::Negate(e) | ExprKind::TextLength(e) => e.cost,
         };
@@ -365,6 +373,7 @@ impl Expr {
             | ExprKind::ToUnits { value: e, .. }
             | ExprKind::Path { base: e, .. }
             | ExprKind::Convert(e)
+            | ExprKind::Scalar(e)
             | ExprKind::TextLength(e) => e.collect_columns(found),
             ExprKind::Equal { left: a, right: b, .. }
             | ExprKind::Compare { left: a, right: b, .. }
