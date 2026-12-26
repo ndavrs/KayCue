@@ -7,7 +7,7 @@ from ._core import Core
 from ._text import Positions, replace_surrogates, to_utf16
 
 Dialect: TypeAlias = Literal["postgres", "mysql", "sqlite"]
-ColumnType: TypeAlias = Literal["bool", "long", "real", "string", "datetime"]
+ColumnType: TypeAlias = Literal["bool", "long", "real", "string", "datetime", "dynamic"]
 TimeUnit: TypeAlias = Literal["seconds", "milliseconds", "microseconds"]
 """The unit of a datetime or timespan that the database stores as an integer."""
 FilterValue: TypeAlias = bool | int | float | str
@@ -89,7 +89,7 @@ class Diagnostic:
 class Column:
     name: str
     type: Literal[ColumnType, "timespan"]
-    """A `timespan` is a whole number of microseconds."""
+    """A `timespan` is a whole number of microseconds, and a `dynamic` is JSON text."""
 
 
 @dataclass(frozen=True)

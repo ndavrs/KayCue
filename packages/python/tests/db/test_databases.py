@@ -4,6 +4,7 @@ The SQL itself is tested in crates/kaycue-db-tests, which uses the same environm
 """
 
 import asyncio
+import json
 import os
 import sys
 from collections.abc import Callable, Iterator
@@ -29,10 +30,11 @@ kaycue = KayCue(
                 "odd %s ? $1 %": "long",
             },
         },
+        "J": {"source": TABLE, "columns": {"id": "long", "j": "dynamic"}},
     },
 )
 BIG = 9007199254740993
-user = kaycue.for_user(tables={"T": {"where": {"id": [1, 2, BIG]}}}, max_rows=100)
+user = kaycue.for_user(tables={"T": {"where": {"id": [1, 2, BIG]}}, "J": {"all_rows": True}}, max_rows=100)
 
 
 def address(variable: str) -> str:
@@ -109,6 +111,16 @@ def test_text_arrives_unchanged(db: database.Database, text: str) -> None:
     [row] = run(db, query)
     assert row["text"] == text + "a"
     assert row["same"] == 1
+
+
+def test_json(db: database.Database) -> None:
+    db.run(f"ALTER TABLE {TABLE} ADD COLUMN j json", ())
+    db.run(f"""UPDATE {TABLE} SET j = '{{"é k": "😀", "n": [5, 1.5, 7]}}' WHERE id = 1""", ())
+    [row] = run(db, "J | where tolong(j.n[0]) == 5 and tostring(j['é k']) == '😀' | project s = tostring(j['é k']), n = tolong(j.n[-1]), j")
+    assert row["s"] == "😀"
+    assert row["n"] == 7
+    assert isinstance(row["j"], str)
+    assert json.loads(row["j"]) == {"é k": "😀", "n": [5, 1.5, 7]}
 
 
 def test_results(db: database.Database) -> None:
