@@ -306,6 +306,18 @@ fn fold_case(text: Expr, others: &[&Expr]) -> Expr {
     Expr::new(ExprKind::FoldCase { text: boxed(text), letters: letters.into_iter().collect() }, ScalarType::String)
 }
 
+/// Whether text could be the written form of a JSON value that is not a string, or of a datetime,
+/// timespan, or GUID.
+fn looks_typed(text: &str) -> bool {
+    let text = text.trim_matches(|c: char| c.is_ascii_whitespace()).to_ascii_lowercase();
+    let unsigned = text.trim_start_matches(['+', '-']);
+    let number_or_date = unsigned.starts_with(|c: char| c.is_ascii_digit() || c == '.')
+        && unsigned.chars().all(|c| c.is_ascii_digit() || "+-.:/, abcdefhmstxz".contains(c));
+    let guid = text.len() >= 32 && text.chars().all(|c| c.is_ascii_hexdigit() || "-(){}".contains(c));
+    let word = matches!(unsigned, "" | "true" | "false" | "null" | "nan" | "inf" | "infinity");
+    number_or_date || guid || word || text.starts_with(['{', '[', '"'])
+}
+
 /// The function that converts a dynamic value for use with another type.
 fn conversion_to(ty: ScalarType) -> &'static str {
     match ty {
@@ -361,6 +373,31 @@ impl Binder {
             return self.mismatch(span, format!("Convert this dynamic value with {function}() first."));
         }
         Ok(())
+    }
+
+    /// Prepares a dynamic value for a test of whether it equals `other`.
+    ///
+    /// Kusto's documentation shows this only for text and Booleans. All other types need an explicit
+    /// conversion.
+    fn scalar_for(&mut self, dynamic: Expr, span: Span, other: &Expr, other_span: Span) -> Bind<Expr> {
+        if !other.is_literal() || !matches!(other.ty, ScalarType::String | ScalarType::Bool) {
+            self.reject_dynamic(&dynamic, span, conversion_to(other.ty))?;
+        }
+        self.check_plain_text(other, other_span)?;
+        Ok(Expr::new(ExprKind::Scalar(boxed(dynamic)), other.ty))
+    }
+
+    /// Kusto reads some JSON strings as numbers, dates, and other types. How it compares those with
+    /// text is not documented, so such text needs an explicit conversion.
+    fn check_plain_text(&mut self, literal: &Expr, span: Span) -> Bind<()> {
+        match &literal.kind {
+            ExprKind::Literal(Literal::String(text)) if looks_typed(text) => self.mismatch(
+                span,
+                "This text could also be null, a number, a date, or another JSON value. \
+                 Convert the dynamic value with tostring() first.",
+            ),
+            _ => Ok(()),
+        }
     }
 
     /// Databases compare JSON values differently, so they cannot be group keys.
@@ -725,13 +762,26 @@ impl Binder {
                 (ExprKind::Negate(boxed(e)), ty)
             }
             ast::ExprKind::Binary { op, left, right } => {
-                let (l, r) = (self.expr(left)?, self.expr(right)?);
+                let (mut l, mut r) = (self.expr(left)?, self.expr(right)?);
+                if matches!(op, BinaryOp::Eq | BinaryOp::Ne | BinaryOp::EqIgnoreCase | BinaryOp::NeIgnoreCase) {
+                    if l.ty == Dynamic {
+                        l = self.scalar_for(l, left.span, &r, right.span)?;
+                    } else if r.ty == Dynamic {
+                        r = self.scalar_for(r, right.span, &l, left.span)?;
+                    }
+                }
                 self.reject_dynamic(&l, left.span, conversion_to(r.ty))?;
                 self.reject_dynamic(&r, right.span, conversion_to(l.ty))?;
                 return self.binary(*op, l, r, span);
             }
             ast::ExprKind::Text { op, ignore_case, negated, left, right } => {
-                let mut l = self.text(left)?;
+                let mut l = self.expr(left)?;
+                if l.ty == Dynamic {
+                    l = Expr::new(ExprKind::Convert(boxed(l)), Text);
+                }
+                if l.ty != Text {
+                    return self.mismatch(left.span, format!("Expected a string, but this is a {}.", l.ty));
+                }
                 let mut r = self.text(right)?;
                 if *ignore_case {
                     (l, r) = (fold_case(l.clone(), &[&r]), fold_case(r, &[&l]));
@@ -748,6 +798,11 @@ impl Binder {
                 let mut bound = Vec::new();
                 for value in list {
                     let e = self.expr(value)?;
+                    if item_expr.ty == Dynamic && e.is_literal() && e.ty == Text {
+                        item_expr = self.scalar_for(item_expr, item.span, &e, value.span)?;
+                    } else if matches!(&item_expr.kind, ExprKind::Scalar(_)) {
+                        self.check_plain_text(&e, value.span)?;
+                    }
                     if !e.is_literal() {
                         return self.fail(
                             value.span,

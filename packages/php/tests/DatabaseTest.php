@@ -90,7 +90,7 @@ final class DatabaseTest extends TestCase
 
             $execute('ALTER TABLE kaycue_php_test ADD COLUMN j json');
             $execute("UPDATE kaycue_php_test SET j = '" . '{"é k": "😀", "n": [5, 1.5, 7]}' . "' WHERE id = 1");
-            $json = $this->rows("J | where tolong(j.n[0]) == 5 and tostring(j['é k']) == '😀' | project s = tostring(j['é k']), n = tolong(j.n[-1]), j");
+            $json = $this->rows("J | where tolong(j.n[0]) == 5 and j['é k'] == '😀' | project s = tostring(j['é k']), n = tolong(j.n[-1]), j");
             self::assertCount(1, $json);
             self::assertSame(['😀', '7'], [self::text($json[0]['s']), self::text($json[0]['n'])]);
             self::assertSame('😀', json_decode(self::text($json[0]['j']), true, flags: JSON_THROW_ON_ERROR)['é k'] ?? null);

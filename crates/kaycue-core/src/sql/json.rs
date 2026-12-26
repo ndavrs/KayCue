@@ -88,6 +88,11 @@ impl Writer {
         self.fill(e, &template)
     }
 
+    pub(super) fn scalar(&mut self, e: &Expr, to: ScalarType) -> String {
+        let template = scalar(self.dialect, to);
+        self.fill(e, &template)
+    }
+
     /// Writes the operand at each `{x}`, in the order of the text, because each copy has its own
     /// parameters.
     fn fill(&mut self, e: &Expr, template: &str) -> String {
@@ -118,13 +123,29 @@ fn path_text(steps: &[PathStep], from_end: &str, close: &str) -> String {
 
 fn conversion(dialect: Dialect, to: ScalarType) -> String {
     match dialect {
-        Dialect::Postgres => postgres(to),
-        Dialect::MySql => mysql(to),
-        Dialect::Sqlite => sqlite(to),
+        Dialect::Postgres => postgres(to, false),
+        Dialect::MySql => mysql(to, false),
+        Dialect::Sqlite => sqlite(to, false),
     }
 }
 
-fn postgres(to: ScalarType) -> String {
+fn scalar(dialect: Dialect, to: ScalarType) -> String {
+    match (dialect, to) {
+        (Dialect::Postgres, ScalarType::String) => {
+            "(CASE WHEN jsonb_typeof({x}) = 'string' THEN {x} #>> '{}' END)".into()
+        }
+        (Dialect::MySql, ScalarType::String) => {
+            super::exact_text("(CASE WHEN JSON_TYPE({x}) = 'STRING' THEN JSON_UNQUOTE({x}) END)")
+        }
+        (Dialect::Sqlite, ScalarType::String) => "(CASE json_type({x}) WHEN 'text' THEN {x} ->> '$' END)".into(),
+        (Dialect::Postgres, _) => postgres(to, true),
+        (Dialect::MySql, _) => mysql(to, true),
+        (Dialect::Sqlite, _) => sqlite(to, true),
+    }
+}
+
+/// If `only_bool` is set, a number or text that `tobool()` would convert to a Boolean fails instead.
+fn postgres(to: ScalarType, only_bool: bool) -> String {
     let ty = "jsonb_typeof({x})";
     let text = "({x} #>> '{}')";
     let number = "CAST({x} AS numeric)";
@@ -164,6 +185,13 @@ fn postgres(to: ScalarType) -> String {
             loose = matches(LOOSE_NUMBER),
             not_finite = matches(NOT_FINITE),
         ),
+        _ if only_bool => format!(
+            "(CASE {ty} WHEN 'boolean' THEN {text} = 'true' WHEN 'number' THEN {fail} \
+             WHEN 'string' THEN CASE WHEN {loose} OR {loose_bool} THEN {fail} END END)",
+            fail = fail("boolean"),
+            loose = matches(LOOSE_NUMBER),
+            loose_bool = matches(LOOSE_BOOL),
+        ),
         _ => format!(
             "(CASE {ty} WHEN 'boolean' THEN {text} = 'true' \
              WHEN 'number' THEN CASE WHEN {number} <> trunc({number}) THEN {fail} ELSE {number} <> 0 END \
@@ -176,7 +204,7 @@ fn postgres(to: ScalarType) -> String {
     }
 }
 
-fn mysql(to: ScalarType) -> String {
+fn mysql(to: ScalarType, only_bool: bool) -> String {
     let ty = "JSON_TYPE({x})";
     // The default comparison would ignore spaces at the end.
     let text = super::exact_text("JSON_UNQUOTE({x})");
@@ -221,6 +249,13 @@ fn mysql(to: ScalarType) -> String {
             loose = matches(LOOSE_NUMBER),
             not_finite = matches(NOT_FINITE),
         ),
+        _ if only_bool => format!(
+            "(CASE WHEN {ty} = 'BOOLEAN' THEN {{x}} = CAST('true' AS JSON) \
+             WHEN {ty} IN ('INTEGER', 'UNSIGNED INTEGER', {is_real}) THEN {fail} \
+             WHEN {ty} = 'STRING' THEN CASE WHEN {loose} OR {loose_bool} THEN {fail} END END)",
+            loose = matches(LOOSE_NUMBER),
+            loose_bool = matches(LOOSE_BOOL),
+        ),
         _ => format!(
             "(CASE WHEN {ty} = 'BOOLEAN' THEN {{x}} = CAST('true' AS JSON) \
              WHEN {ty} IN ('INTEGER', 'UNSIGNED INTEGER') THEN {real} <> 0 \
@@ -235,7 +270,7 @@ fn mysql(to: ScalarType) -> String {
 
 /// SQLite has no regular expressions. Instead, its JSON reader checks numbers. The added `1` allows
 /// zeros at the start, and does not change whether the rest is valid.
-fn sqlite(to: ScalarType) -> String {
+fn sqlite(to: ScalarType, only_bool: bool) -> String {
     let ty = "json_type({x})";
     let value = "({x} ->> '$')";
     let fail = super::sqlite::FAIL;
@@ -277,6 +312,10 @@ fn sqlite(to: ScalarType) -> String {
              WHEN {loose} OR lower({unsigned}) IN ('nan', 'inf', 'infinity') THEN {fail} END \
              WHEN 'true' THEN {fail} WHEN 'false' THEN {fail} END)"
         ),
+        _ if only_bool => format!(
+            "(CASE {ty} WHEN 'true' THEN 1 WHEN 'false' THEN 0 WHEN 'integer' THEN {fail} WHEN 'real' THEN {fail} \
+             WHEN 'text' THEN CASE WHEN {loose} OR lower({trimmed}) IN ('true', 'false') THEN {fail} END END)"
+        ),
         _ => format!(
             "(CASE {ty} WHEN 'true' THEN 1 WHEN 'false' THEN 0 WHEN 'integer' THEN {value} <> 0 \
              WHEN 'real' THEN CASE WHEN abs({value}) >= 9.3e18 OR {value} = CAST({value} AS INTEGER) THEN {value} <> 0 \
@@ -294,7 +333,7 @@ mod tests {
     fn the_cost_of_a_conversion_covers_every_copy() {
         for dialect in [Dialect::Postgres, Dialect::MySql, Dialect::Sqlite] {
             for to in [ScalarType::String, ScalarType::Long, ScalarType::Real, ScalarType::Bool] {
-                let sql = conversion(dialect, to);
+                let sql = format!("{}{}", conversion(dialect, to), scalar(dialect, to).replace("{x}", ""));
                 assert!(!sql.contains('?'), "a driver could mistake this for a parameter: {sql}");
                 let copies = sql.matches("{x}").count() as u64;
                 assert!(copies <= CONVERT_COPIES, "{dialect:?} {to}: {copies}");

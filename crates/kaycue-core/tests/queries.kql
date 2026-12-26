@@ -40,3 +40,7 @@ Docs | where isnull(input.a) or isnotnull(input) or isempty(input.b) or isnotemp
 Docs | summarize count(), max(tolong(input.n)), sum(toreal(input.r)) by tostring(input.kind), bin(tolong(input.size), 10)
 Docs | extend a = input.a | extend b = iff(id > 1, a.b, a['c']), c = coalesce(a.x, a.y) | project b.d, tostring(c), input.count, tolong(id), x = tostring('x')
 Docs | sort by tostring(input.a) asc | top 3 by tolong(input.b)
+Docs | where input.command == 'ls' or 'x' != input.a or input.b =~ 'Rare Value' or input.c !~ 'y' | project id
+Docs | where input.kind in ('a', 'b') or input.kind !in ('c') or input['x y'] in~ ('D') | project id
+Docs | where input.command contains 'ls' and input.a !startswith_cs 'x' or input.b endswith 'y' | project id
+Docs | where input.ok == true or false != input.ok | extend same = input.command == 'ls' | project id, same

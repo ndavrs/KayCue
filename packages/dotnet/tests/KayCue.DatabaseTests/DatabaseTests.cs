@@ -127,7 +127,7 @@ public class DatabaseTests
 
             await Execute("ALTER TABLE kaycue_dotnet_test ADD COLUMN j json");
             await Execute("""UPDATE kaycue_dotnet_test SET j = '{"é k": "😀", "n": [5, 1.5, 7]}' WHERE id = 1""");
-            var json = await Single("J | where tolong(j.n[0]) == 5 and tostring(j['é k']) == '😀' | project s = tostring(j['é k']), n = tolong(j.n[-1]), j");
+            var json = await Single("J | where tolong(j.n[0]) == 5 and j['é k'] == '😀' | project s = tostring(j['é k']), n = tolong(j.n[-1]), j");
             Assert.Equal(["😀", 7L], json[..2]);
             Assert.True(JsonElement.DeepEquals(JsonElement.Parse("""{"é k": "😀", "n": [5, 1.5, 7]}"""), JsonElement.Parse(Assert.IsType<string>(json[2]))));
 
