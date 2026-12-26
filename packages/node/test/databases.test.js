@@ -6,9 +6,9 @@ import { openDatabase } from "../examples/database.js";
 import { KayCue } from "../src/index.js";
 
 const kaycue = new KayCue({
-  tables: { T: { source: "kaycue_node_test", columns: { id: "long", name: "string", ts: "datetime", v: "real", ok: "bool" } } },
+  tables: { T: { source: "kaycue_node_test", columns: { id: "long", name: "string", ts: "datetime", v: "real", ok: "bool" } }, J: { source: "kaycue_node_test", columns: { id: "long", j: "dynamic" } } },
 });
-const user = kaycue.forUser({ tables: { T: { where: { id: [1, 2, 9007199254740993n] } } }, maxRows: 100 });
+const user = kaycue.forUser({ tables: { T: { where: { id: [1, 2, 9007199254740993n] } }, J: { allRows: true } }, maxRows: 100 });
 
 for (const [name, variable] of [["SQLite", null], ["Postgres", "KAYCUE_POSTGRES_URL"], ["MySQL", "KAYCUE_MYSQL_URL"]]) {
   test(name, async () => {
@@ -40,6 +40,11 @@ for (const [name, variable] of [["SQLite", null], ["Postgres", "KAYCUE_POSTGRES_
       assert.deepEqual(await ids("T | where name == 'é😀'"), ["2"]);
       assert.deepEqual(await ids("T | where name =~ 'a' | sort by id asc | take 1"), ["1"]);
       assert.deepEqual(await ids("T | where ts between (datetime(2024-01-01T10:30:00Z) .. 1h)"), ["2"]);
+
+      await statement("ALTER TABLE kaycue_node_test ADD COLUMN j json");
+      await statement(`UPDATE kaycue_node_test SET j = '{"é k": "😀", "n": [5, 1.5, 7]}' WHERE id = 1`);
+      const [json, ...others] = await run("J | where tolong(j.n[0]) == 5 and tostring(j['é k']) == '😀' | project s = tostring(j['é k']), n = tolong(j.n[-1]), j");
+      assert.deepEqual([json.s, Number(json.n), JSON.parse(json.j), others], ["😀", 7, { "é k": "😀", n: [5, 1.5, 7] }, []]);
 
       const [row] = await run("T | where id == 1 | extend day = bin(ts, 1d)");
       assert.equal(new Date(row.ts).toISOString(), "2024-01-01T10:00:00.000Z");

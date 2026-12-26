@@ -1,5 +1,5 @@
 export type Dialect = "postgres" | "mysql" | "sqlite";
-export type ColumnType = "bool" | "long" | "real" | "string" | "datetime";
+export type ColumnType = "bool" | "long" | "real" | "string" | "datetime" | "dynamic";
 /** The unit of a datetime or timespan that the database stores as an integer. */
 export type TimeUnit = "seconds" | "milliseconds" | "microseconds";
 export type FilterValue = boolean | number | bigint | string;
@@ -64,7 +64,7 @@ export interface CompiledQuery {
   sql: string;
   /** The values to bind, in order. Integers are bigint values. */
   params: (boolean | number | bigint | string)[];
-  /** The result columns. A timespan is a whole number of microseconds. */
+  /** The result columns. A timespan is a whole number of microseconds, and a dynamic is JSON text. */
   columns: { name: string; type: ColumnType | "timespan" }[];
 }
 
