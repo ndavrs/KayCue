@@ -8,7 +8,9 @@ public enum ColumnType {
     STRING("string"),
     DATETIME("datetime"),
     /** A duration. A column of a {@link Table} needs a {@link TimeUnit}. Results contain a whole number of microseconds. */
-    TIMESPAN("timespan");
+    TIMESPAN("timespan"),
+    /** A JSON value. Results contain it as JSON text. */
+    DYNAMIC("dynamic");
 
     final String wireName;
 
@@ -23,6 +25,6 @@ public enum ColumnType {
                 return type;
             }
         }
-        throw new KayCueConfigException("Unknown column type '" + name + "'. Use bool, long, real, string, datetime, or timespan.");
+        throw new KayCueConfigException("Unknown column type '" + name + "'. Use bool, long, real, string, datetime, timespan, or dynamic.");
     }
 }
