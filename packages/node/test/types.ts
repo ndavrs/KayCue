@@ -1,5 +1,5 @@
 // Checked by the TypeScript compiler, and never run.
-import { KayCue, KqlError } from "../src/index.js";
+import { type ColumnType, KayCue, KqlError } from "../src/index.js";
 
 const kaycue = new KayCue({ tables: { Events: { columns: { id: "long" } } } });
 const user = kaycue.forUser({ tables: { Events: { where: { id: [1, 2n] }, hide: [] } }, maxRows: 5 });
@@ -25,3 +25,5 @@ new KayCue({ tables: { T: { columns: { a: "timespan" } } } });
 new KayCue({ tables: { T: { columns: { a: { type: "datetime", unit: "minutes" } } } } });
 // @ts-expect-error A string has no unit.
 new KayCue({ tables: { T: { columns: { a: { type: "string", unit: "seconds" } } } } });
+const plain: Record<string, ColumnType> = { a: "long" };
+new KayCue({ tables: { T: { columns: plain } } });

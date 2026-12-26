@@ -7,7 +7,7 @@ from ._core import Core
 from ._text import Positions, replace_surrogates, to_utf16
 
 Dialect: TypeAlias = Literal["postgres", "mysql", "sqlite"]
-ColumnType: TypeAlias = Literal["bool", "long", "real", "string", "datetime", "timespan"]
+ColumnType: TypeAlias = Literal["bool", "long", "real", "string", "datetime"]
 TimeUnit: TypeAlias = Literal["seconds", "milliseconds", "microseconds"]
 """The unit of a datetime or timespan that the database stores as an integer."""
 FilterValue: TypeAlias = bool | int | float | str
@@ -22,7 +22,7 @@ class StoredColumn(TypedDict):
 
 
 class _TableColumns(TypedDict):
-    columns: Mapping[str, Literal["bool", "long", "real", "string", "datetime"] | StoredColumn]
+    columns: Mapping[str, ColumnType | StoredColumn]
     """The columns and their types. The names must match the database exactly. A timespan always
     needs a unit, such as `{"type": "timespan", "unit": "milliseconds"}`."""
 
@@ -77,7 +77,7 @@ class Diagnostic:
 @dataclass(frozen=True)
 class Column:
     name: str
-    type: ColumnType
+    type: Literal[ColumnType, "timespan"]
     """A `timespan` is a whole number of microseconds."""
 
 

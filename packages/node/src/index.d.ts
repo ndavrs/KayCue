@@ -1,5 +1,5 @@
 export type Dialect = "postgres" | "mysql" | "sqlite";
-export type ColumnType = "bool" | "long" | "real" | "string" | "datetime" | "timespan";
+export type ColumnType = "bool" | "long" | "real" | "string" | "datetime";
 /** The unit of a datetime or timespan that the database stores as an integer. */
 export type TimeUnit = "seconds" | "milliseconds" | "microseconds";
 export type FilterValue = boolean | number | bigint | string;
@@ -9,8 +9,8 @@ export type FilterValue = boolean | number | bigint | string;
  * integer number of units. For a datetime, the number counts from 1970-01-01 UTC. A timespan always needs a unit.
  */
 export type ColumnDefinition =
-  | Exclude<ColumnType, "timespan">
-  | { type: Exclude<ColumnType, "timespan">; unit?: never }
+  | ColumnType
+  | { type: ColumnType; unit?: never }
   | { type: "datetime" | "timespan"; unit: TimeUnit };
 
 export interface TableDefinition {
@@ -63,7 +63,7 @@ export interface CompiledQuery {
   /** The values to bind, in order. Integers are bigint values. */
   params: (boolean | number | bigint | string)[];
   /** The result columns. A timespan is a whole number of microseconds. */
-  columns: { name: string; type: ColumnType }[];
+  columns: { name: string; type: ColumnType | "timespan" }[];
 }
 
 export interface CompletionItem {

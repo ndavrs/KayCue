@@ -58,7 +58,7 @@ type Column struct {
 	// Unit means that the database stores a [DateTime] or [Timespan] column as an integer number of
 	// units. For a DateTime, the number counts from 1970-01-01 UTC. If it is empty, the column has the
 	// database's own type. It is always empty in the result of a query.
-	Unit TimeUnit `json:"-"`
+	Unit TimeUnit `json:"unit,omitempty"`
 }
 
 // Table describes one table that users can query.

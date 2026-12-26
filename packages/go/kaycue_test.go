@@ -341,6 +341,15 @@ func TestTimesStoredAsIntegers(t *testing.T) {
 	})
 }
 
+func TestColumnsKeepTheirUnitInJSON(t *testing.T) {
+	column := kaycue.Column{Name: "ts", Type: kaycue.DateTime, Unit: kaycue.Milliseconds}
+	var decoded kaycue.Column
+	if err := json.Unmarshal(must(json.Marshal(column)), &decoded); err != nil {
+		t.Fatal(err)
+	}
+	equal(t, decoded, column)
+}
+
 func TestZeroValuesReturnErrors(t *testing.T) {
 	for _, k := range []*kaycue.KayCue{nil, {}} {
 		_, err := k.ForUser(tenant42)
