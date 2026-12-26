@@ -31,7 +31,7 @@ The build needs [Rust](https://rustup.rs).
 3. Install the resulting file in your application:
 
    ```bash
-   npm install /path/to/KayCue/packages/node/kaycue-0.1.0.tgz
+   npm install /path/to/KayCue/packages/node/kaycue-0.2.0.tgz
    ```
 
 People who install that file do not need Rust.

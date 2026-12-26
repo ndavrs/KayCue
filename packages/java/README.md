@@ -12,11 +12,11 @@ You need Java 17 or later. Add this to your application's `pom.xml`:
 <dependency>
   <groupId>io.github.ndavrs</groupId>
   <artifactId>kaycue</artifactId>
-  <version>0.1.0</version>
+  <version>0.2.0</version>
 </dependency>
 ```
 
-With Gradle, use `implementation("io.github.ndavrs:kaycue:0.1.0")`.
+With Gradle, use `implementation("io.github.ndavrs:kaycue:0.2.0")`.
 
 The package uses two libraries: [Endive](https://github.com/bytecodealliance/endive), which runs WebAssembly in Java, and [Gson](https://github.com/google/gson), which reads and writes JSON.
 

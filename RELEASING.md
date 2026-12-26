@@ -62,7 +62,7 @@
 
 ## Release
 
-1. For a new version, change the version in `Cargo.toml`, in every package, and in the install instructions for Java. The workflow stops if the versions differ. Then merge the change.
+1. For a new version, change the version in `Cargo.toml`, in every package, and in the install instructions. Describe the changes in `CHANGELOG.md`, above all those that break existing code. The workflow stops if the versions differ. Then merge the change.
 2. Wait until CI has passed on `main`. The workflow refuses to publish otherwise. It makes one exception: GitHub sometimes cancels a macOS job because no machine is free. The workflow then shows a warning and continues, so run the cancelled job again later.
 3. Open **Actions → Release → Run workflow**, choose what to publish, and approve it when GitHub asks. With `all`, one approval can cover every package.
 

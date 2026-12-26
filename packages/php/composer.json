@@ -1,7 +1,7 @@
 {
     "name": "kaycue/kaycue",
     "description": "Lets an application's users query its database in Kusto Query Language (KQL)",
-    "version": "0.1.0",
+    "version": "0.2.0",
     "type": "library",
     "license": "Apache-2.0",
     "require": {
@@ -24,7 +24,7 @@
     "bin": ["bin/kaycue-install"],
     "scripts": {
         "build": "@php scripts/copy-dist.php",
-        "package": ["@build", "@composer archive --format=zip --dir=build --file=kaycue-0.1.0"],
+        "package": ["@build", "@composer archive --format=zip --dir=build --file=kaycue-0.2.0"],
         "test": ["phpunit --testsuite unit", "phpstan analyse --memory-limit=1G"],
         "test:db": "phpunit --testsuite databases",
         "example": "@php examples/query.php"
