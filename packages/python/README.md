@@ -34,7 +34,7 @@ The build needs [Rust](https://rustup.rs).
 3. Install the resulting file in your application's environment:
 
    ```bash
-   python -m pip install /path/to/KayCue/packages/python/dist/kaycue-0.1.0-py3-none-any.whl
+   python -m pip install /path/to/KayCue/packages/python/dist/kaycue-0.2.0-py3-none-any.whl
    ```
 
 People who install that file, or the `.tar.gz` file next to it, do not need Rust.

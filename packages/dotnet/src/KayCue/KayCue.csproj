@@ -3,7 +3,7 @@
     <IsPackable>true</IsPackable>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <PackageId>KayCue</PackageId>
-    <Version>0.1.0</Version>
+    <Version>0.2.0</Version>
     <Authors>The KayCue authors</Authors>
     <Description>Lets an application's users query its database in Kusto Query Language (KQL)</Description>
     <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>

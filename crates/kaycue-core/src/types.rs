@@ -2,8 +2,9 @@
 
 use std::fmt;
 
-/// A KQL scalar type.
+/// A KQL scalar type. Later versions can add types.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ScalarType {
     /// `true`, `false`, or null.
     Bool,

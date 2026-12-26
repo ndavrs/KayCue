@@ -43,7 +43,7 @@ The build needs [Rust](https://rustup.rs) and the `zip` extension.
    composer package
    ```
 
-2. Put `build/kaycue-0.1.0.zip` in a directory of its own, and add that directory to your application:
+2. Put `build/kaycue-0.2.0.zip` in a directory of its own, and add that directory to your application:
 
    ```bash
    composer config repositories.kaycue artifact /path/to/directory

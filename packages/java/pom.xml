@@ -4,7 +4,7 @@
 
   <groupId>io.github.ndavrs</groupId>
   <artifactId>kaycue</artifactId>
-  <version>0.1.0</version>
+  <version>0.2.0</version>
   <name>KayCue</name>
   <description>Lets an application's users query its database in Kusto Query Language (KQL)</description>
   <url>https://github.com/ndavrs/KayCue</url>

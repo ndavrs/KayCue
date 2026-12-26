@@ -35,7 +35,7 @@ The build needs [Rust](https://rustup.rs).
 3. Install the resulting file:
 
    ```bash
-   gem install /path/to/KayCue/packages/ruby/kaycue-0.1.0.gem
+   gem install /path/to/KayCue/packages/ruby/kaycue-0.2.0.gem
    ```
 
 People who install that file do not need Rust.
