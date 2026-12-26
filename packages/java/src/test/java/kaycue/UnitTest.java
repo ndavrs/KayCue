@@ -361,8 +361,9 @@ class UnitTest {
                 .column("us", ColumnType.TIMESPAN, TimeUnit.MICROSECONDS);
         Table renamed = new Table().column("id", LONG).column("count", LONG, "n")
                 .column("duration", ColumnType.TIMESPAN, TimeUnit.MILLISECONDS, "duration_ms");
-        UserQueries limited = new KayCue(Map.of("Events", events(), "Calls", calls, "Renamed", renamed))
-                .forUser(Map.of("Events", tenant(42), "Calls", Access.allRows(), "Renamed", Access.allRows()), 1000);
+        UserQueries limited = new KayCue(Map.of("Events", events(), "Calls", calls, "Renamed", renamed,
+                "Docs", new Table().column("id", LONG).column("input", ColumnType.DYNAMIC)))
+                .forUser(Map.of("Events", tenant(42), "Calls", Access.allRows(), "Renamed", Access.allRows(), "Docs", Access.allRows()), 1000);
         for (String line : Files.readAllLines(QUERIES)) {
             CompiledQuery compiled = limited.compile(line, Dialect.POSTGRES);
             String sql = compiled.sql();

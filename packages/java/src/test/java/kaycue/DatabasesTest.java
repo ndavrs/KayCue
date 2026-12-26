@@ -6,9 +6,11 @@ import static kaycue.ColumnType.LONG;
 import static kaycue.ColumnType.REAL;
 import static kaycue.ColumnType.STRING;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import example.Database;
+import com.google.gson.JsonParser;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.time.Instant;
@@ -35,9 +37,10 @@ class DatabasesTest {
     private static final TimeZone TIME_ZONE = TimeZone.getDefault();
 
     private final KayCue kaycue = new KayCue(Map.of("T", new Table().source("kaycue_java_test").column("id", LONG)
-            .column("name", STRING).column("ts", DATETIME).column("v", REAL).column("ok", BOOL).column(ODD, LONG)));
+            .column("name", STRING).column("ts", DATETIME).column("v", REAL).column("ok", BOOL).column(ODD, LONG),
+            "J", new Table().source("kaycue_java_test").column("id", LONG).column("j", ColumnType.DYNAMIC)));
     private final UserQueries user =
-            kaycue.forUser(Map.of("T", Access.whereIn("id", List.of(1, 2, 9007199254740993L))), 100);
+            kaycue.forUser(Map.of("T", Access.whereIn("id", List.of(1, 2, 9007199254740993L)), "J", Access.allRows()), 100);
 
     /** Finds mistakes that only show up when the application does not run in UTC. */
     @BeforeAll
@@ -81,6 +84,9 @@ class DatabasesTest {
                         + " (2, 'é😀', '2024-01-01 11:00:00', 1e300, false, 8), (9007199254740993, 'A', NULL, NULL, NULL, NULL),"
                         + " (3, 'b', NULL, 1, true, 9)");
                 check(db);
+                db.execute("ALTER TABLE kaycue_java_test ADD COLUMN j json");
+                db.execute("UPDATE kaycue_java_test SET j = '{\"é k\": \"😀\", \"n\": [5, 1.5, 7]}' WHERE id = 1");
+                checkJson(db);
             } finally {
                 db.execute("DROP TABLE kaycue_java_test");
             }
@@ -111,6 +117,17 @@ class DatabasesTest {
             assertEquals(7L, row.getLong(ODD));
             assertEquals(Instant.parse("2024-01-01T10:00:00Z"), instant(db, row, "ts"));
             assertEquals(Instant.parse("2024-01-01T00:00:00Z"), instant(db, row, "day"));
+        }
+    }
+
+    private void checkJson(Database db) throws Exception {
+        CompiledQuery query = user.compile("J | where tolong(j.n[0]) == 5 and tostring(j['é k']) == '😀' | project s = tostring(j['é k']), n = tolong(j.n[-1]), j", db.dialect());
+        try (PreparedStatement statement = query.prepare(db.connection()); ResultSet row = statement.executeQuery()) {
+            assertTrue(row.next());
+            assertEquals("😀", row.getString("s"));
+            assertEquals(7L, row.getLong("n"));
+            assertEquals(JsonParser.parseString("{\"é k\": \"😀\", \"n\": [5, 1.5, 7]}"), JsonParser.parseString(row.getString("j")));
+            assertFalse(row.next());
         }
     }
 

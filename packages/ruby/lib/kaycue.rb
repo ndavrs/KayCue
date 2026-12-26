@@ -28,8 +28,8 @@ module KayCue
   # explanation for the person who wrote the query. `span` is the range to underline.
   Diagnostic = Data.define(:code, :message, :span)
 
-  # A result column. `type` is "bool", "long", "real", "string", "datetime", or "timespan",
-  # which is a whole number of microseconds.
+  # A result column. `type` is "bool", "long", "real", "string", "datetime", "timespan" (a
+  # whole number of microseconds), or "dynamic" (JSON text).
   Column = Data.define(:name, :type)
 
   # A translated query. `params` holds the values to bind, in order. `columns` is an array of Column objects.
@@ -49,7 +49,8 @@ module KayCue
   class Schema
     # `tables` describes each table by its KQL name:
     #
-    # - `columns` lists the columns and their types: bool, long, real, string, or datetime. The
+    # - `columns` lists the columns and their types: bool, long, real, string, datetime, or
+    #   dynamic, which is JSON. The
     #   names must match the database exactly. A datetime or timespan that the database stores as an
     #   integer needs a hash with its unit: seconds, milliseconds, or microseconds. For a datetime, the
     #   number counts from 1970-01-01 UTC. The hash can also have a `source`, which is the column's

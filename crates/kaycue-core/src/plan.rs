@@ -4,7 +4,7 @@
 //! that a backend must reproduce exactly, and nothing here assumes SQL. Backends cannot
 //! reject a plan, because a query that is valid on one database must be valid on all.
 
-pub(crate) use crate::ast::{Literal, TextOp};
+pub(crate) use crate::ast::{Literal, PathStep, TextOp};
 use std::collections::BTreeSet;
 
 use crate::types::{ScalarType, TimeUnit};
@@ -194,7 +194,7 @@ pub(crate) enum ExprKind {
         letters: String,
     },
     IsNull(Box<Expr>),
-    /// Null or an empty string.
+    /// Null, an empty string, or a `dynamic` that holds an empty string.
     IsEmpty(Box<Expr>),
     Negate(Box<Expr>),
     Arith {
@@ -239,6 +239,27 @@ pub(crate) enum ExprKind {
         otherwise: Box<Expr>,
     },
     Coalesce(Vec<Expr>),
+    /// The value inside a `dynamic` value, as a `dynamic`. A key works only on an object, and an
+    /// index only on an array. Everything else gives null, and so does a JSON null.
+    Path {
+        base: Box<Expr>,
+        steps: Vec<PathStep>,
+    },
+    /// Converts a `dynamic` value to `string`, `long`, `real`, or `bool`.
+    ///
+    /// Kusto's documentation does not define every case. The query fails for those, because every
+    /// result could be wrong. A number that is whole, such as `1.0` or `1e3`, counts as an integer.
+    ///
+    /// - `string`: a string, a Boolean, an integer, or a real that has at most 15 digits and needs
+    ///   no exponent. Null gives an empty string. Everything else fails.
+    /// - `long`: an integer, or a string that holds one. An integer that does not fit gives null.
+    ///   A fraction, a Boolean, and a string with another form of number fail. The rest gives null.
+    /// - `real`: a number, or a string that holds one. A Boolean, and a string with an unusual form
+    ///   of number fail. The rest gives null.
+    /// - `bool`: a Boolean, or a string that is exactly `true` or `false`. An integer is true
+    ///   unless it is 0. A fraction, and a string that looks like a number or differs from `true`
+    ///   and `false` only in case or spaces fail. The rest gives null.
+    Convert(Box<Expr>),
     /// Counts Unicode code points. A null counts as an empty string.
     TextLength(Box<Expr>),
     /// A null counts as an empty string.
@@ -279,11 +300,14 @@ impl Expr {
             ExprKind::FromUnits { value, .. } => repeat(&[(6, value.cost)]),
             ExprKind::ToUnits { value, .. } => repeat(&[(2, checked(value))]),
             ExprKind::FoldCase { text, .. } => text.cost.saturating_add(26),
-            ExprKind::Not(e)
-            | ExprKind::IsNull(e)
-            | ExprKind::IsEmpty(e)
-            | ExprKind::Negate(e)
-            | ExprKind::TextLength(e) => e.cost,
+            // MySQL tests the type of each value that has an index.
+            ExprKind::Path { base, steps } => {
+                let indexes = steps.iter().filter(|s| matches!(s, PathStep::Index(_))).count() as u64;
+                repeat(&[(1 + indexes, base.cost)])
+            }
+            ExprKind::Convert(e) => repeat(&[(crate::sql::CONVERT_COPIES, e.cost)]),
+            ExprKind::IsEmpty(e) => repeat(&[(2, e.cost)]),
+            ExprKind::Not(e) | ExprKind::IsNull(e) | ExprKind::Negate(e) | ExprKind::TextLength(e) => e.cost,
         };
         let is_integer = matches!(ty, ScalarType::Long | ScalarType::DateTime | ScalarType::Timespan);
         let may_overflow = is_integer
@@ -339,6 +363,8 @@ impl Expr {
             | ExprKind::ToReal(e)
             | ExprKind::FromUnits { value: e, .. }
             | ExprKind::ToUnits { value: e, .. }
+            | ExprKind::Path { base: e, .. }
+            | ExprKind::Convert(e)
             | ExprKind::TextLength(e) => e.collect_columns(found),
             ExprKind::Equal { left: a, right: b, .. }
             | ExprKind::Compare { left: a, right: b, .. }

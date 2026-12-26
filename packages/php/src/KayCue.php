@@ -21,7 +21,7 @@ final readonly class KayCue
     /**
      * @param array<array-key, TableDefinition> $tables The tables by their KQL names. `source` is the name in
      *     the database, such as `['public', 'events']`, and the default is the KQL name. `columns` contains the type
-     *     of each column: `bool`, `long`, `real`, `string`, or `datetime`. The names must match the database exactly.
+     *     of each column: `bool`, `long`, `real`, `string`, `datetime`, or `dynamic` (JSON). The names must match the database exactly.
      *     A `datetime` or `timespan` that the database stores as an integer needs an array with its unit, such as
      *     `['type' => 'datetime', 'unit' => 'milliseconds']`. The units are `seconds`, `milliseconds`, and
      *     `microseconds`. For a `datetime`, the number counts from 1970-01-01 UTC.

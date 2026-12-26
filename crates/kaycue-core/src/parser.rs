@@ -9,6 +9,9 @@ use crate::lexer::{lex, Tok, Token};
 /// Small enough for the smallest thread stacks that applications commonly use.
 const MAX_EXPR_DEPTH: usize = 32;
 
+const MAX_PATH_STEPS: usize = 16;
+const MAX_KEY_BYTES: usize = 256;
+
 /// The error was already reported.
 struct Reported;
 type Parse<T> = Result<T, Reported>;
@@ -407,6 +410,90 @@ impl Parser {
         }
     }
 
+    /// Reads the `.key`, `['key']`, and `[0]` after a name.
+    fn path(&mut self, base: Expr) -> Parse<Expr> {
+        let mut steps = Vec::new();
+        loop {
+            let start = self.here();
+            let dot = self.eat(".");
+            let step = match self.peek().map(|t| t.tok.clone()) {
+                Some(Tok::Ident { name, quoted: true }) => {
+                    self.pos += 1;
+                    self.key(name)?
+                }
+                Some(Tok::Ident { name, quoted: false }) if dot => {
+                    if catalog::needs_quotes_after_dot(&name) {
+                        let message = format!("'{name}' is a KQL keyword. Write ['{name}'] without the dot.");
+                        return self.fail(self.here(), DiagnosticCode::Syntax, message);
+                    }
+                    self.pos += 1;
+                    self.key(name)?
+                }
+                _ if dot => return self.expected("a name after '.'"),
+                Some(Tok::Punct("[")) => {
+                    self.pos += 1;
+                    // The lexer joins `['key']` into one token, but only without spaces.
+                    if let Some(Tok::Str(name)) = self.peek().map(|t| t.tok.clone()) {
+                        self.pos += 1;
+                        let key = self.key(name)?;
+                        self.expect("]")?;
+                        key
+                    } else {
+                        PathStep::Index(self.path_index()?)
+                    }
+                }
+                _ => break,
+            };
+            steps.push(step);
+            if steps.len() > MAX_PATH_STEPS {
+                let message = format!("A path cannot have more than {MAX_PATH_STEPS} parts.");
+                return self.fail(start.to(self.previous()), DiagnosticCode::LimitExceeded, message);
+            }
+        }
+        if steps.is_empty() {
+            return Ok(base);
+        }
+        let (span, depth) = (base.span.to(self.previous()), base.depth);
+        self.node(ExprKind::Path { base: Box::new(base), steps }, span, depth)
+    }
+
+    fn key(&mut self, name: String) -> Parse<PathStep> {
+        let message = if name.is_empty() {
+            "A key cannot be empty."
+        } else if name.len() > MAX_KEY_BYTES {
+            "A key cannot be longer than 256 bytes."
+        } else if name.contains(['"', '\\']) || name.chars().any(char::is_control) {
+            // SQLite versions differ in how they read these inside a path.
+            "A key cannot contain a double quote, a backslash, or a control character."
+        } else {
+            return Ok(PathStep::Key(name));
+        };
+        self.fail(self.previous(), DiagnosticCode::InvalidValue, message)
+    }
+
+    /// Reads the rest of `[0]`, `[-1]`, or `[(-1)]`.
+    fn path_index(&mut self) -> Parse<i64> {
+        let parenthesis = self.eat("(");
+        let negative = self.eat("-");
+        let span = self.here();
+        let Some(Tok::Long(value)) = self.peek().map(|t| t.tok.clone()) else {
+            return self.fail(
+                span,
+                DiagnosticCode::Unsupported,
+                "Only a text or integer literal can be used here, such as ['name'] or [0].",
+            );
+        };
+        self.pos += 1;
+        if parenthesis {
+            self.expect(")")?;
+        }
+        self.expect("]")?;
+        match i64::try_from(value) {
+            Ok(value) if value <= i64::from(i32::MAX) => Ok(if negative { -value } else { value }),
+            _ => self.fail(span, DiagnosticCode::InvalidValue, "This index is too large."),
+        }
+    }
+
     fn primary(&mut self) -> Parse<Expr> {
         let span = self.here();
         let Some(token) = self.peek().cloned() else {
@@ -434,7 +521,8 @@ impl Parser {
             Tok::Ident { name, quoted } => {
                 self.pos += 1;
                 if quoted || !self.eat("(") {
-                    return self.node(ExprKind::Name(name), span, 0);
+                    let base = self.node(ExprKind::Name(name), span, 0)?;
+                    return self.path(base);
                 }
                 let args = if self.at(")") { Vec::new() } else { self.list(Self::expr)? };
                 self.expect(")")?;

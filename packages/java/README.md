@@ -131,6 +131,7 @@ Treat these rules as one layer of protection. A user may learn something about h
 | `DATETIME` | `timestamptz`, or `timestamp` holding UTC | `TIMESTAMP`, or `DATETIME` holding UTC | `TEXT` holding ISO 8601 dates |
 | `DATETIME` with a unit | any signed integer type | the same | the same |
 | `TIMESPAN`, always with a unit | any signed integer type | the same | the same |
+| `DYNAMIC` | `jsonb`, `json` | `JSON` | `TEXT` holding JSON |
 
 If the database stores a `DATETIME` or `TIMESPAN` as an integer, declare its unit, which is `SECONDS`, `MILLISECONDS`, or `MICROSECONDS`. For a `DATETIME`, the number counts from 1970-01-01 UTC, like a Unix timestamp:
 
@@ -143,6 +144,20 @@ new Table()
 Users then write queries such as `where created_at > ago(1h) and duration > 30s`. The results do not show the unit: a `DATETIME` looks like any other, and a `TIMESPAN` is always a whole number of microseconds.
 
 SQLite has no datetime type. The [Node.js README](https://github.com/ndavrs/KayCue/blob/main/packages/node/README.md#choose-column-types) describes the text that KayCue reads as a datetime, and which comparisons cannot use an index.
+
+### Query JSON
+
+Users read the parts of a `DYNAMIC` column with paths, and convert them with `tostring()`, `tolong()`, `toreal()`, or `tobool()`:
+
+```kusto
+Events | where tostring(input.command) contains 'ls' and tolong(input['exit code']) > 0 | project input.args[0]
+```
+
+- A part that does not exist is null, and so is a value that cannot be converted.
+- A `DYNAMIC` result is JSON text. Every database returns the same JSON value, but the order of the keys, the spaces, and the form of some numbers differ.
+- An object must not contain a key twice, because the databases read different values then.
+- Some conversions make the query fail, because Kusto's documentation does not define their result. Examples are `tostring()` of an object, and `tolong()` of `1.5`.
+- SQLite needs version 3.38 for this. A `DYNAMIC` column cannot be used in a row filter.
 
 ### Rename columns
 

@@ -6,6 +6,7 @@
 //! SQLite gets a chain of common table expressions, because its parser limits nesting. Inner columns are named `c0`,
 //! `c1`, and so on, and user-visible names appear only in the outermost SELECT.
 
+mod json;
 mod sqlite;
 
 use std::collections::BTreeSet;
@@ -13,6 +14,7 @@ use std::collections::BTreeSet;
 use crate::datetime::{format_datetime, MAX_DATETIME, MICROS_PER_SECOND, MIN_DATETIME};
 use crate::plan::*;
 use crate::types::{ScalarType, TimeUnit, Value};
+pub(crate) use json::CONVERT_COPIES;
 
 /// A database that KayCue can generate queries for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -182,6 +184,14 @@ impl Writer {
                 if self.dialect == Dialect::Sqlite && c.ty == ScalarType::DateTime {
                     value = sqlite::format_micros(&value);
                 }
+                // Some drivers would otherwise parse the JSON, and return a value of their own type.
+                if c.ty == ScalarType::Dynamic {
+                    value = match self.dialect {
+                        Dialect::Postgres => format!("CAST({value} AS text)"),
+                        Dialect::MySql => format!("CAST({value} AS CHAR)"),
+                        Dialect::Sqlite => value,
+                    };
+                }
                 format!("{value} AS {}", self.quote(&c.name))
             })
             .collect();
@@ -209,6 +219,8 @@ impl Writer {
                 let name = format!("t.{}", self.quote(&c.source));
                 let value = match (self.dialect, c.ty) {
                     (Dialect::Sqlite, _) => sqlite::scan_column(&name, c.ty),
+                    (Dialect::Postgres, ScalarType::Dynamic) => format!("NULLIF(CAST({name} AS jsonb), 'null')"),
+                    (Dialect::MySql, ScalarType::Dynamic) => format!("NULLIF({name}, CAST('null' AS JSON))"),
                     (_, ScalarType::Long) => name,
                     (Dialect::Postgres, ScalarType::Bool) => name,
                     (Dialect::Postgres, ScalarType::Real) => format!("CAST({name} AS double precision)"),
@@ -512,6 +524,9 @@ impl Writer {
                 value
             }
             ExprKind::IsNull(inner) => format!("({} IS NULL)", self.value(inner)),
+            ExprKind::Path { base, steps } => self.path(base, steps),
+            ExprKind::Convert(inner) => self.convert(inner, e.ty),
+            ExprKind::IsEmpty(inner) if inner.ty == ScalarType::Dynamic => self.empty_json(inner),
             ExprKind::IsEmpty(inner) => format!("({} = '')", self.text(inner)),
             ExprKind::Negate(inner) => format!("(- {})", self.operand(inner)),
             ExprKind::ToReal(inner) => {

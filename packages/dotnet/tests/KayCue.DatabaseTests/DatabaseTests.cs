@@ -1,5 +1,6 @@
 using System.Data.Common;
 using System.Globalization;
+using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using MySqlConnector;
 using Npgsql;
@@ -20,12 +21,14 @@ public class DatabaseTests
                 ("v", ColumnType.Real), ("ok", ColumnType.Bool),
             ],
             source: ["kaycue_dotnet_test"]),
+        ["J"] = new([("id", ColumnType.Long), ("j", ColumnType.Dynamic)], source: ["kaycue_dotnet_test"]),
     });
 
     private static readonly UserQueries User = KayCue.ForUser(
         new Dictionary<string, AccessRule>
         {
             ["T"] = AccessRule.Where([("id", FilterValue.AnyOf([1, 2, 9007199254740993]))]),
+            ["J"] = AccessRule.AllRows(),
         },
         maxRows: 100);
 
@@ -121,6 +124,12 @@ public class DatabaseTests
             Assert.Equal("2024-01-01T00:00:00.0000000Z", ToUtc(row[3]));
             Assert.Equal("2024-01-01T10:00:00.0000000Z", ToUtc(row[4]));
             Assert.Equal([null, null, null], await Single("T | where id > 2 | project ts, v, ok"));
+
+            await Execute("ALTER TABLE kaycue_dotnet_test ADD COLUMN j json");
+            await Execute("""UPDATE kaycue_dotnet_test SET j = '{"é k": "😀", "n": [5, 1.5, 7]}' WHERE id = 1""");
+            var json = await Single("J | where tolong(j.n[0]) == 5 and tostring(j['é k']) == '😀' | project s = tostring(j['é k']), n = tolong(j.n[-1]), j");
+            Assert.Equal(["😀", 7L], json[..2]);
+            Assert.True(JsonElement.DeepEquals(JsonElement.Parse("""{"é k": "😀", "n": [5, 1.5, 7]}"""), JsonElement.Parse(Assert.IsType<string>(json[2]))));
 
             // Users choose the names of new columns, so a driver could mistake these names for parameters or comments.
             var odd = User.Compile("T | where id == 1 | project ['a?'] = 'x?', ['@b$1:c#d'] = id + 5, ['--?1/*'] = 'y'", dialect);

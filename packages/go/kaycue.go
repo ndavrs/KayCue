@@ -39,6 +39,8 @@ const (
 	// Timespan is a duration. A table column of this type needs a [Column.Unit]. In results, it is
 	// always a whole number of microseconds.
 	Timespan ColumnType = "timespan"
+	// Dynamic is a JSON value. Results contain it as JSON text.
+	Dynamic ColumnType = "dynamic"
 )
 
 // TimeUnit is the unit of a datetime or timespan that the database stores as an integer.

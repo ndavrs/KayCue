@@ -12,3 +12,4 @@ kaycue = { path = "../kaycue-core" }
 mysql = { version = "26", default-features = false, features = ["minimal-rust"] }
 postgres = "0.19"
 rusqlite = { version = "0.37", features = ["bundled"] }
+serde_json = "1"

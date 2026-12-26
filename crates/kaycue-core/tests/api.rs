@@ -98,7 +98,7 @@ fn hidden_data_looks_missing() {
     );
     assert!(!message("Secret").contains("Secrets"), "suggests a forbidden table");
     assert!(!message("Events | where tenan == 1").contains("tenant"), "suggests a hidden column");
-    assert_eq!(complete("^"), ["Calls", "Events", "Renamed"]);
+    assert_eq!(complete("^"), ["Calls", "Docs", "Events", "Renamed"]);
     assert!(!complete("Events | where ^").contains(&"tenant".to_owned()));
     assert_eq!(hover("Sec^rets"), None);
     assert_eq!(hover("Events | where ten^ant == 1"), None);
@@ -176,6 +176,128 @@ fn column_sources_are_checked() {
     // Hiding `a` would otherwise leave its data visible in `b`.
     assert!(schema(long("a", "x"), long("b", "x")).unwrap_err().contains("source 'x'"));
     assert!(schema(long("a", "b"), Column::new("b", ScalarType::Long)).is_err());
+}
+
+#[test]
+fn dynamic_values_must_be_converted() {
+    let message = |q: &str| {
+        let errors = with(|t| t.check(&format!("Docs | {q}")));
+        assert_eq!(errors.len(), 1, "{q}: {errors:?}");
+        errors.into_iter().next().unwrap().message
+    };
+    for (query, function) in [
+        ("where input.a", "tobool"),
+        ("where not(input.a)", "tobool"),
+        ("where input.a and id == 1", "tobool"),
+        ("where input.a == 'x'", "tostring"),
+        ("where 5 < input.a", "tolong"),
+        ("where input.a != 1.5", "toreal"),
+        ("where input.a == true", "tobool"),
+        ("where input.a == input.b", "tostring"),
+        ("where input.a in ('x')", "tostring"),
+        ("where input.a in (1)", "tolong"),
+        ("where input.a in~ ('x')", "tostring"),
+        ("where input.a between (1 .. 2)", "tolong"),
+        ("where id between (input.a .. 2)", "tolong"),
+        ("where input.a contains 'x'", "tostring"),
+        ("where 'x' startswith input.a", "tostring"),
+        ("where input.a =~ 'x'", "tostring"),
+        ("extend x = input.a + 1", "tolong"),
+        ("extend x = -input.a", "tolong"),
+        ("extend x = strlen(input)", "tostring"),
+        ("extend x = strcat('a', input.a)", "tostring"),
+        ("extend x = coalesce(input.a, 'a')", "tostring"),
+        ("extend x = iff(input.a, 1, 2)", "tobool"),
+        ("extend x = iff(true, input.a, 2)", "tolong"),
+        ("extend x = bin(input.a, 5)", "tolong"),
+        ("sort by input.a", "tostring"),
+        ("top 1 by input", "tostring"),
+        ("distinct input", "tostring"),
+        ("distinct *", "tostring"),
+        ("summarize count() by input.a", "tostring"),
+        ("summarize dcount(input.a)", "tostring"),
+        ("summarize sum(input.a)", "tolong"),
+        ("summarize max(input.a)", "tolong"),
+        ("summarize countif(input.a)", "tobool"),
+    ] {
+        let message = message(query);
+        assert!(message.contains(&format!("with {function}() first")), "{query}: {message}");
+    }
+    assert!(message("extend x = tostring(id)").contains("converts only dynamic values"));
+    assert!(message("extend x = parse_json('1')").contains("not supported"));
+    assert!(message("extend x = todynamic('1')").contains("not supported"));
+}
+
+#[test]
+fn paths_have_fixed_limits() {
+    let first =
+        |path: &str| with(|t| t.check(&format!("Docs | project x = {path}"))).into_iter().next().map(|e| e.message);
+    let deep = |n: usize| format!("input{}", ".a".repeat(n));
+    let key = |n: usize| format!("input['{}']", "k".repeat(n));
+    for valid in
+        [deep(16), key(256), "input[2147483647]".into(), "input[-2147483647]".into(), "input . a [ 'b' ] [ 0 ]".into()]
+    {
+        assert_eq!(first(&valid), None, "{valid}");
+    }
+    for (path, text) in [
+        (deep(17).as_str(), "more than 16 parts"),
+        (&key(257), "256 bytes"),
+        ("input['']", "cannot be empty"),
+        ("input['a\"b']", "double quote"),
+        ("input['a\\\\b']", "backslash"),
+        ("input['a\\nb']", "control character"),
+        ("input[2147483648]", "too large"),
+        ("input[1.5]", "literal"),
+        ("input[id]", "literal"),
+        ("input[]", "literal"),
+        ("input.", "a name after '.'"),
+        ("input.1", "a name after '.'"),
+        ("input.where", "['where']"),
+        ("id.a", "Only a dynamic value"),
+        ("id[0]", "Only a dynamic value"),
+        ("tostring(input).a", "Expected"),
+        ("nope.a", "no column named 'nope'"),
+    ] {
+        let message = first(path).unwrap_or_default();
+        assert!(message.contains(text), "{path}: {message}");
+    }
+}
+
+#[test]
+fn dynamic_columns_follow_the_access_policy() {
+    let schema =
+        Schema::new([Table::new("T").column("id", ScalarType::Long).column("j", ScalarType::Dynamic)]).unwrap();
+    for filter in [
+        RowFilter::equals("j", 1),
+        RowFilter::equals("j", "{}"),
+        RowFilter::is_in("j", Vec::<Value>::new()),
+        RowFilter::All(vec![RowFilter::equals("id", 1), RowFilter::equals("j", true)]),
+    ] {
+        let error = Translator::new(&schema, &AccessPolicy::new().allow_rows("T", filter)).unwrap_err();
+        assert!(error.to_string().contains("dynamic column 'j'"), "{error}");
+    }
+    let hidden = AccessPolicy::new().allow_all_rows("T").hide_column("T", "j");
+    let translator = Translator::new(&schema, &hidden).unwrap();
+    assert!(translator.check("T | project j.a")[0].message.contains("no column named 'j'"));
+    assert!(translator.check("T | distinct *").is_empty());
+    let unit = Column::new("j", ScalarType::Dynamic).stored_as(Storage::Integer(TimeUnit::Seconds));
+    assert!(Schema::new([Table::new("T").add(unit)]).is_err());
+}
+
+#[test]
+fn editors_do_not_confuse_keys_with_columns() {
+    for query in
+        ["Docs | where input.^", "Docs | where input.i^", "Docs | where input.a.^", "Docs | project input.a[0].^"]
+    {
+        assert!(complete(query).is_empty(), "{query}");
+    }
+    assert!(complete("Docs | where tostring(in^").contains(&"input".to_owned()));
+    assert_eq!(hover("Docs | where isnull(inp^ut.id)").as_deref(), Some("input: dynamic"));
+    assert_eq!(hover("Docs | where isnull(input.i^d)"), None);
+    assert_eq!(hover("Docs | where isnull(input['i^d'])"), None);
+    assert_eq!(hover("Docs | where isnull(input.a[0]['i^d'])"), None);
+    assert_eq!(hover("Docs | project ['i^d']").as_deref(), Some("id: long"));
+    assert_eq!(hover("Docs | where id == 1 and ['i^d'] == 2").as_deref(), Some("id: long"));
 }
 
 #[test]

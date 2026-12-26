@@ -32,3 +32,11 @@ Calls | top 5 by ts
 Calls | summarize by ts | where ts > datetime(2024-01-01)
 Calls | summarize sum(d), avg(d), min(d), max(d) by bin(ts, 1h)
 Renamed | where duration > 30s and ['count'] > 0 | sort by id | project ['count'], duration
+Docs
+Docs | project input.command, input['file-path'], input.a.b[0], input[-1], input['a']["b c"][(-2)].d
+Docs | where tostring(input.command) contains 'ls' and tolong(input.exit.code) > 0 | project tostring(input.command)
+Docs | extend tolong(input.n), r = toreal(input.r), todouble(input['x y']), b = tobool(input.b) | project input_n, r, ['input_x y'], b
+Docs | where isnull(input.a) or isnotnull(input) or isempty(input.b) or isnotempty(input.c[0])
+Docs | summarize count(), max(tolong(input.n)), sum(toreal(input.r)) by tostring(input.kind), bin(tolong(input.size), 10)
+Docs | extend a = input.a | extend b = iff(id > 1, a.b, a['c']), c = coalesce(a.x, a.y) | project b.d, tostring(c), input.count, tolong(id), x = tostring('x')
+Docs | sort by tostring(input.a) asc | top 3 by tolong(input.b)

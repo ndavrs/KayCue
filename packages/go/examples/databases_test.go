@@ -5,6 +5,7 @@ package examples
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"os"
 	"reflect"
@@ -34,9 +35,14 @@ func newKayCue() (*kaycue.KayCue, *kaycue.UserQueries) {
 				{Name: "ok", Type: kaycue.Bool},
 			},
 		},
+		"J": {
+			Source:  []string{"kaycue_go_test"},
+			Columns: []kaycue.Column{{Name: "id", Type: kaycue.Long}, {Name: "j", Type: kaycue.Dynamic}},
+		},
 	}))
 	return k, must(k.ForUser(map[string]kaycue.AccessRule{
 		"T": kaycue.Where(kaycue.In("id", []int64{1, 2, 9007199254740993})),
+		"J": kaycue.AllRows(),
 	}, kaycue.MaxRows(100)))
 }
 
@@ -60,6 +66,8 @@ func fill(t *testing.T, db *sql.DB, dialect kaycue.Dialect) {
 	})
 	must(db.Exec(`INSERT INTO kaycue_go_test VALUES (1, 'a', '2024-01-01 10:00:00.123456', 0.1, true),
 		(2, 'é😀', '2024-01-01 11:00:00', 1e300, false), (9007199254740993, 'A', NULL, NULL, NULL), (3, 'b', NULL, 1, true)`))
+	must(db.Exec("ALTER TABLE kaycue_go_test ADD COLUMN j json"))
+	must(db.Exec(`UPDATE kaycue_go_test SET j = '{"é k": "😀", "n": [5, 1.5, 7]}' WHERE id = 1`))
 }
 
 // rows is what both database/sql and pgx return.
@@ -102,8 +110,28 @@ func checkQueries(t *testing.T, user *kaycue.UserQueries, dialect kaycue.Dialect
 		}
 	}
 
+	found := run("J | where tolong(j.n[0]) == 5 and tostring(j['é k']) == '😀' | project s = tostring(j['é k']), n = tolong(j.n[-1]), j")
+	var s, j string
+	var n int64
+	if !found.Next() {
+		t.Fatal("no JSON row", found.Err())
+	}
+	if err := found.Scan(&s, &n, &j); err != nil {
+		t.Fatal(err)
+	}
+	var decoded map[string]any
+	if err := json.Unmarshal([]byte(j), &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if want := (map[string]any{"é k": "😀", "n": []any{5.0, 1.5, 7.0}}); s != "😀" || n != 7 || !reflect.DeepEqual(decoded, want) {
+		t.Error(s, n, j)
+	}
+	if found.Next() || found.Err() != nil {
+		t.Error("more JSON rows than expected", found.Err())
+	}
+
 	// Go types that fit the results, also for nulls.
-	found := run("T | where id != 2 | extend day = bin(ts, 1d), age = ts - datetime(2024-01-01) | sort by id asc")
+	found = run("T | where id != 2 | extend day = bin(ts, 1d), age = ts - datetime(2024-01-01) | sort by id asc")
 	if !found.Next() {
 		t.Fatal("no row", found.Err())
 	}

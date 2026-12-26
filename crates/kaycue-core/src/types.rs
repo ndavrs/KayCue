@@ -17,6 +17,8 @@ pub enum ScalarType {
     DateTime,
     /// A duration. Results carry it as a whole number of microseconds.
     Timespan,
+    /// A JSON value: an object, an array, or a scalar. In results, it is JSON text.
+    Dynamic,
 }
 
 impl ScalarType {
@@ -29,6 +31,7 @@ impl ScalarType {
             ScalarType::String => "string",
             ScalarType::DateTime => "datetime",
             ScalarType::Timespan => "timespan",
+            ScalarType::Dynamic => "dynamic",
         }
     }
 

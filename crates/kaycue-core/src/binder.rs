@@ -91,6 +91,12 @@ fn policy_filter(filter: &RowFilter, table: &Table) -> Result<Expr, ConfigError>
         let position = table.columns.iter().position(|c| c.name == *name);
         let id = position
             .ok_or_else(|| ConfigError(format!("A row filter uses an unknown column '{name}' in '{}'.", table.name)))?;
+        if table.columns[id].ty == ScalarType::Dynamic {
+            return Err(ConfigError(format!(
+                "A row filter cannot use the dynamic column '{name}' in '{}'.",
+                table.name
+            )));
+        }
         Ok(Box::new(Expr::new(ExprKind::Column(id), table.columns[id].ty)))
     };
     let literal = |value: &Value, ty: ScalarType, name: &str| {
@@ -145,6 +151,7 @@ pub(crate) fn bind(
         stored: BTreeMap::new(),
         steps: Vec::new(),
         total_cost: 0,
+        op_span: Span::default(),
         aggregates: None,
     };
     let mut source = Vec::new();
@@ -191,6 +198,7 @@ pub(crate) fn bind(
     }
     let mut scopes = vec![binder.scope.clone()];
     for op in &query.ops {
+        binder.op_span = op.span;
         if binder.operator(&op.kind).is_err() {
             binder.aggregates = None;
             let keeps_columns = matches!(
@@ -233,6 +241,8 @@ struct Binder {
     stored: BTreeMap<ColumnId, (ColumnId, TimeUnit)>,
     steps: Vec<Step>,
     total_cost: u64,
+    /// The operator that is being bound.
+    op_span: Span,
     /// Present while binding `summarize` expressions, outside any aggregate call.
     aggregates: Option<Vec<(ColumnId, Aggregate)>>,
 }
@@ -296,6 +306,41 @@ fn fold_case(text: Expr, others: &[&Expr]) -> Expr {
     Expr::new(ExprKind::FoldCase { text: boxed(text), letters: letters.into_iter().collect() }, ScalarType::String)
 }
 
+/// The function that converts a dynamic value for use with another type.
+fn conversion_to(ty: ScalarType) -> &'static str {
+    match ty {
+        ScalarType::Bool => "tobool",
+        ScalarType::Real => "toreal",
+        ScalarType::Long => "tolong",
+        _ => "tostring",
+    }
+}
+
+/// The name that KQL gives to an expression without one, such as `a_b_0` for `a.b[0]`.
+fn automatic_name(expr: &ast::Expr) -> Option<String> {
+    match &expr.kind {
+        ast::ExprKind::Name(name) => Some(name.clone()),
+        ast::ExprKind::Path { base, steps } => {
+            let mut name = automatic_name(base)?;
+            for step in steps {
+                name.push('_');
+                match step {
+                    PathStep::Key(key) => name.push_str(key),
+                    PathStep::Index(index) if *index >= 0 => name.push_str(&index.to_string()),
+                    PathStep::Index(_) => {}
+                }
+            }
+            Some(name)
+        }
+        ast::ExprKind::Call { name, args }
+            if matches!(name.name.as_str(), "bin" | "tostring" | "tolong" | "toreal" | "todouble" | "tobool") =>
+        {
+            automatic_name(args.first()?)
+        }
+        _ => None,
+    }
+}
+
 impl Binder {
     fn report(&mut self, span: Span, code: DiagnosticCode, message: impl Into<String>) {
         self.diagnostics.push(Diagnostic::new(code, span, message));
@@ -308,6 +353,26 @@ impl Binder {
 
     fn mismatch<T>(&mut self, span: Span, message: impl Into<String>) -> Bind<T> {
         self.fail(span, DiagnosticCode::TypeMismatch, message)
+    }
+
+    /// Reports a dynamic value where only another type works.
+    fn reject_dynamic(&mut self, expr: &Expr, span: Span, function: &str) -> Bind<()> {
+        if expr.ty == ScalarType::Dynamic {
+            return self.mismatch(span, format!("Convert this dynamic value with {function}() first."));
+        }
+        Ok(())
+    }
+
+    /// Databases compare JSON values differently, so they cannot be group keys.
+    fn check_keys(&mut self, columns: &[ScopeColumn], span: Span) -> Bind<()> {
+        match columns.iter().find(|c| c.ty == ScalarType::Dynamic) {
+            Some(column) => {
+                let message =
+                    format!("Cannot group by the dynamic value '{}'. Convert it with tostring() first.", column.name);
+                self.mismatch(span, message)
+            }
+            None => Ok(()),
+        }
     }
 
     fn charge(&mut self, span: Span, expr: &Expr) -> Bind<()> {
@@ -375,7 +440,9 @@ impl Binder {
                     }
                     self.scope.columns = columns;
                 }
-                let keys = self.scope.columns.iter().map(|c| c.id).collect();
+                let columns = self.scope.columns.clone();
+                self.check_keys(&columns, self.op_span)?;
+                let keys = columns.iter().map(|c| c.id).collect();
                 self.aggregate(keys, Vec::new());
             }
             OpKind::Sort(keys) => {
@@ -410,6 +477,7 @@ impl Binder {
 
     fn condition(&mut self, expr: &ast::Expr) -> Bind<Expr> {
         let bound = self.checked(expr)?;
+        self.reject_dynamic(&bound, expr.span, "tobool")?;
         if bound.ty != ScalarType::Bool {
             return self.mismatch(expr.span, format!("Expected a condition, but this is a {}.", bound.ty));
         }
@@ -464,6 +532,7 @@ impl Binder {
 
     fn sort_key(&mut self, key: &ast::SortKey) -> Bind<SortKey> {
         let expr = self.checked(&key.expr)?;
+        self.reject_dynamic(&expr, key.expr.span, "tostring")?;
         // The stored integers have the same order, and the database can use an index for them.
         let expr = self.stored_side(&expr).map_or(expr, |(raw, _)| raw);
         if expr.is_literal() {
@@ -513,14 +582,10 @@ impl Binder {
                 return Ok(name.clone());
             }
             ast::ExprKind::Call { name, args } => {
-                let first = args.first().map(|a| match &a.kind {
-                    ast::ExprKind::Name(column) => column.as_str(),
-                    _ => "",
-                });
-                if name.name == "bin" && first.is_some_and(|f| !f.is_empty()) {
-                    let column = first.unwrap_or_default();
-                    self.check_new_name(column, span, taken)?;
-                    return Ok(column.to_owned());
+                let first = args.first().and_then(automatic_name);
+                if let Some(automatic) = automatic_name(&item.expr) {
+                    self.check_new_name(&automatic, span, taken)?;
+                    return Ok(automatic);
                 }
                 if self.aggregates.is_some() && catalog::find(catalog::AGGREGATES, &name.name).is_some() {
                     // KQL names these sum_x and count_, and numbers any duplicates.
@@ -533,6 +598,12 @@ impl Binder {
                     }
                     self.check_new_name(&candidate, span, taken)?;
                     return Ok(candidate);
+                }
+            }
+            ast::ExprKind::Path { .. } => {
+                if let Some(automatic) = automatic_name(&item.expr) {
+                    self.check_new_name(&automatic, span, taken)?;
+                    return Ok(automatic);
                 }
             }
             _ => {}
@@ -559,6 +630,7 @@ impl Binder {
 
     fn summarize(&mut self, items: &[NamedExpr], by: &[NamedExpr]) -> Bind<()> {
         let mut columns = self.compute(by)?;
+        self.check_keys(&columns, by.first().map_or(self.op_span, |first| first.expr.span))?;
         let keys = columns.iter().map(|c| c.id).collect();
         self.aggregates = Some(Vec::new());
         let mut computed = Vec::new();
@@ -600,6 +672,7 @@ impl Binder {
 
     fn text(&mut self, expr: &ast::Expr) -> Bind<Expr> {
         let bound = self.expr(expr)?;
+        self.reject_dynamic(&bound, expr.span, "tostring")?;
         if bound.ty != ScalarType::String {
             return self.mismatch(expr.span, format!("Expected a string, but this is a {}.", bound.ty));
         }
@@ -607,7 +680,7 @@ impl Binder {
     }
 
     fn expr_unchecked(&mut self, expr: &ast::Expr) -> Bind<Expr> {
-        use ScalarType::{Bool, DateTime, Long, Real, String as Text, Timespan};
+        use ScalarType::{Bool, DateTime, Dynamic, Long, Real, String as Text, Timespan};
         let span = expr.span;
         let (kind, ty) = match &expr.kind {
             ast::ExprKind::Name(name) => {
@@ -621,10 +694,19 @@ impl Binder {
                 return Ok(Expr { kind: ExprKind::Column(column.id), ty: column.ty, cost, may_overflow });
             }
             ast::ExprKind::Literal(literal) => return Ok(Expr::literal(literal.clone())),
+            ast::ExprKind::Path { base, steps } => {
+                let base_expr = self.expr(base)?;
+                if base_expr.ty != Dynamic {
+                    let message = format!("Only a dynamic value has parts, but this is a {}.", base_expr.ty);
+                    return self.mismatch(base.span, message);
+                }
+                (ExprKind::Path { base: boxed(base_expr), steps: steps.clone() }, Dynamic)
+            }
             ast::ExprKind::And(items) | ast::ExprKind::Or(items) => {
                 let mut bound = Vec::new();
                 for item in items {
                     let e = self.expr(item)?;
+                    self.reject_dynamic(&e, item.span, "tobool")?;
                     if e.ty != Bool {
                         return self.mismatch(item.span, format!("Expected a condition, but this is a {}.", e.ty));
                     }
@@ -635,6 +717,7 @@ impl Binder {
             }
             ast::ExprKind::Negate(operand) => {
                 let e = self.expr(operand)?;
+                self.reject_dynamic(&e, operand.span, "tolong")?;
                 if !matches!(e.ty, Long | Real | Timespan) {
                     return self.mismatch(span, format!("'-' does not work on a {}.", e.ty));
                 }
@@ -642,9 +725,10 @@ impl Binder {
                 (ExprKind::Negate(boxed(e)), ty)
             }
             ast::ExprKind::Binary { op, left, right } => {
-                let left = self.expr(left)?;
-                let right = self.expr(right)?;
-                return self.binary(*op, left, right, span);
+                let (l, r) = (self.expr(left)?, self.expr(right)?);
+                self.reject_dynamic(&l, left.span, conversion_to(r.ty))?;
+                self.reject_dynamic(&r, right.span, conversion_to(l.ty))?;
+                return self.binary(*op, l, r, span);
             }
             ast::ExprKind::Text { op, ignore_case, negated, left, right } => {
                 let mut l = self.text(left)?;
@@ -671,12 +755,14 @@ impl Binder {
                             "The list can contain only literal values.",
                         );
                     }
+                    self.reject_dynamic(&item_expr, item.span, conversion_to(e.ty))?;
                     if e.ty != item_expr.ty && !(e.ty.is_numeric() && item_expr.ty.is_numeric()) {
                         let message = format!("This is a {}, but the left side is a {}.", e.ty, item_expr.ty);
                         return self.mismatch(value.span, message);
                     }
                     bound.push(e);
                 }
+                self.reject_dynamic(&item_expr, item.span, "tostring")?;
                 if item_expr.ty != Text && *ignore_case {
                     return self.mismatch(item.span, format!("Expected a string, but this is a {}.", item_expr.ty));
                 }
@@ -692,6 +778,9 @@ impl Binder {
             }
             ast::ExprKind::Between { negated, item, low, high } => {
                 let (mut i, mut l, mut h) = (self.expr(item)?, self.expr(low)?, self.expr(high)?);
+                self.reject_dynamic(&i, item.span, conversion_to(l.ty))?;
+                self.reject_dynamic(&l, low.span, conversion_to(i.ty))?;
+                self.reject_dynamic(&h, high.span, conversion_to(i.ty))?;
                 if i.ty == DateTime && l.ty == DateTime && h.ty == Timespan {
                     // `start .. 1h` means the hour after `start`.
                     h = Expr::new(ExprKind::AddTime { time: boxed(l.clone()), span: boxed(h) }, DateTime);
@@ -810,7 +899,7 @@ impl Binder {
     }
 
     fn call(&mut self, name: &ast::Ident, args: &[ast::Expr], span: Span) -> Bind<Expr> {
-        use ScalarType::{Bool, DateTime, Long, Real, String as Text, Timespan};
+        use ScalarType::{Bool, DateTime, Dynamic, Long, Real, String as Text, Timespan};
         if catalog::find(catalog::AGGREGATES, &name.name).is_some() {
             let Some(outer) = self.aggregates.take() else {
                 let message = format!("{}() is an aggregate. Use it directly inside 'summarize'.", name.name);
@@ -844,6 +933,7 @@ impl Binder {
             }
             "bin" => {
                 let [value, size] = self.arguments(name, args, span)?;
+                self.reject_dynamic(&value, args[0].span, conversion_to(size.ty))?;
                 let positive = match size.kind {
                     ExprKind::Literal(Literal::Long(v) | Literal::Timespan(v)) => v > 0,
                     ExprKind::Literal(Literal::Real(v)) => v > 0.0,
@@ -866,6 +956,7 @@ impl Binder {
             }
             "not" => {
                 let [e] = self.arguments(name, args, span)?;
+                self.reject_dynamic(&e, args[0].span, "tobool")?;
                 if e.ty != Bool {
                     return self.mismatch(span, format!("not() needs a condition, but this is a {}.", e.ty));
                 }
@@ -873,7 +964,7 @@ impl Binder {
             }
             "isnull" | "isnotnull" | "isempty" | "isnotempty" => {
                 let [e] = self.arguments(name, args, span)?;
-                let test = if name.name.ends_with("empty") && e.ty == Text {
+                let test = if name.name.ends_with("empty") && matches!(e.ty, Text | Dynamic) {
                     ExprKind::IsEmpty(boxed(e))
                 } else {
                     ExprKind::IsNull(boxed(e))
@@ -886,11 +977,16 @@ impl Binder {
             }
             "iff" | "iif" => {
                 let [condition, then, otherwise] = self.arguments(name, args, span)?;
+                self.reject_dynamic(&condition, args[0].span, "tobool")?;
                 if condition.ty != Bool {
                     return self
                         .mismatch(args[0].span, format!("Expected a condition, but this is a {}.", condition.ty));
                 }
                 let (then, otherwise) = unify(then, otherwise);
+                if then.ty != otherwise.ty {
+                    self.reject_dynamic(&then, args[1].span, conversion_to(otherwise.ty))?;
+                    self.reject_dynamic(&otherwise, args[2].span, conversion_to(then.ty))?;
+                }
                 if then.ty != otherwise.ty {
                     let message = format!(
                         "Both results must have the same type, but these are {} and {}.",
@@ -911,6 +1007,13 @@ impl Binder {
                     items = items.into_iter().map(to_real).collect();
                 }
                 let ty = if is_strcat { Text } else { items[0].ty };
+                if is_strcat || items.iter().any(|e| e.ty != Dynamic) {
+                    let other = items.iter().map(|e| e.ty).find(|t| *t != Dynamic).unwrap_or(Text);
+                    let function = conversion_to(if is_strcat { Text } else { other });
+                    for (e, arg) in items.iter().zip(args) {
+                        self.reject_dynamic(e, arg.span, function)?;
+                    }
+                }
                 if let Some(i) = items.iter().position(|e| e.ty != ty) {
                     let message = format!("Expected a {ty}, but this is a {}.", items[i].ty);
                     return self.mismatch(args[i].span, message);
@@ -919,10 +1022,31 @@ impl Binder {
             }
             "strlen" => {
                 let [e] = self.arguments(name, args, span)?;
+                self.reject_dynamic(&e, args[0].span, "tostring")?;
                 if e.ty != Text {
                     return self.mismatch(span, format!("strlen() needs a string, but this is a {}.", e.ty));
                 }
                 (ExprKind::TextLength(boxed(e)), Long)
+            }
+            "tostring" | "tolong" | "toreal" | "todouble" | "tobool" => {
+                let [e] = self.arguments(name, args, span)?;
+                let target = match name.name.as_str() {
+                    "tostring" => Text,
+                    "tolong" => Long,
+                    "tobool" => Bool,
+                    _ => Real,
+                };
+                if e.ty == target {
+                    return Ok(e);
+                }
+                if (e.ty, target) == (Long, Real) {
+                    return Ok(to_real(e));
+                }
+                if e.ty != Dynamic {
+                    let message = format!("{}() converts only dynamic values, but this is a {}.", name.name, e.ty);
+                    return self.fail(args[0].span, DiagnosticCode::Unsupported, message);
+                }
+                (ExprKind::Convert(boxed(e)), target)
             }
             other => {
                 if let Some(reason) = catalog::unsupported_function(other) {
@@ -950,6 +1074,12 @@ impl Binder {
         let [arg] = self.arguments(name, args, span)?;
         self.charge(span, &arg)?;
         let ty = arg.ty;
+        let conversion = match name.name.as_str() {
+            "countif" => "tobool",
+            "dcount" => "tostring",
+            _ => "tolong",
+        };
+        self.reject_dynamic(&arg, args[0].span, conversion)?;
         let accepted: &[ScalarType] = match name.name.as_str() {
             "countif" => &[Bool],
             "sum" | "avg" => &[Long, Real, Timespan],

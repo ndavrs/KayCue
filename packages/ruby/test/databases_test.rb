@@ -2,6 +2,7 @@
 
 # Checks that the real drivers accept KayCue's parameters. The SQL itself is tested in
 # crates/kaycue-db-tests, which uses the same environment variables.
+require "json"
 require "minitest/autorun"
 require "time"
 require "kaycue"
@@ -13,6 +14,7 @@ class DatabasesTest < Minitest::Test
   SCHEMA = KayCue::Schema.new(
     tables: {
       T: { source: "kaycue_ruby_test", columns: { id: :long, name: :string, ts: :datetime, v: :real, ok: :bool } },
+      J: { source: "kaycue_ruby_test", columns: { id: :long, j: :dynamic } },
     },
   )
 
@@ -81,6 +83,7 @@ class DatabasesTest < Minitest::Test
                 "(3, 'b', NULL, 1, true), (#{LARGEST}, 'c', NULL, 3, false)")
     check_parameters
     check_results
+    check_json
   ensure
     if @db
       @db.execute("DROP TABLE IF EXISTS kaycue_ruby_test")
@@ -90,7 +93,7 @@ class DatabasesTest < Minitest::Test
   end
 
   def user(where = { id: [1, 2, LARGE, LARGEST] })
-    SCHEMA.for_user(tables: { T: { where: } }, max_rows: 100)
+    SCHEMA.for_user(tables: { T: { where: }, J: { all_rows: true } }, max_rows: 100)
   end
 
   def run_kql(query, user = self.user) = @db.run(user.compile(query, @db.dialect))
@@ -115,6 +118,14 @@ class DatabasesTest < Minitest::Test
     # Every type of filter value.
     assert_equal [2], ids("T", user({ name: ["é😀", "x"], ok: false, v: 1e300, id: 2 }))
     assert_equal [], ids("T", user({ id: [] }))
+  end
+
+  def check_json
+    @db.execute("ALTER TABLE kaycue_ruby_test ADD COLUMN j json")
+    @db.execute(%q(UPDATE kaycue_ruby_test SET j = '{"é k": "😀", "n": [5, 1.5, 7]}' WHERE id = 1))
+    row, *others = run_kql("J | where tolong(j.n[0]) == 5 and tostring(j['é k']) == '😀' | project s = tostring(j['é k']), n = tolong(j.n[-1]), j")
+    assert_equal ["😀", 7, []], [row["s"], row["n"], others]
+    assert_equal({ "é k" => "😀", "n" => [5, 1.5, 7] }, JSON.parse(row["j"]))
   end
 
   def check_results
