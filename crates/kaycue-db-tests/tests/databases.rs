@@ -515,6 +515,43 @@ fn stored_time_columns() {
 }
 
 #[test]
+fn timespan_aggregates() {
+    expect_calls(&[
+        ("C | summarize sum(d), avg(d), sum(us), avg(us)", "1500000 375000 1502 375"),
+        (
+            "C | summarize sum(d), avg(d) by ts = bin(ts, 1h) | sort by ts asc",
+            "null 0 null; -3600000000us -1000 -1000; 1704067200000000us 1501000 750500; 1704070800000000us 0 0",
+        ),
+        // The mean of 1 and 2 is 1.5, which is cut off toward zero.
+        ("C | where id in (2, 5) | summarize a = avg(us), b = avg(-us)", "1 -1"),
+        ("C | where false | summarize sum(d), avg(d)", "0 null"),
+        ("C | where id == 4 | summarize sum(d), avg(d)", "0 null"),
+        ("C | summarize x = avg(d) > 0.3s, y = sum(d) - avg(d)", "true 1125000"),
+    ]);
+    let schema = Schema::new([calls_table("C")]).unwrap();
+    let policy = AccessPolicy::new().allow_all_rows("C");
+    let translator = Translator::new(&schema, &policy).unwrap();
+    let mut db = connect();
+    // Each of these is about 94% of the largest timespan, and one more addition overflows.
+    let large = format!("d{}", " + 10000000d".repeat(10));
+    for query in [
+        format!("C | summarize x = sum({large})"),
+        format!("C | summarize x = avg({large})"),
+        format!("C | where id == 1 | summarize x = sum({large} + 10000000d)"),
+        format!("C | where id == 1 | summarize x = avg({large} + 10000000d)"),
+        format!("C | where id == 1 | summarize x = avg({large} + 10000000d) | where x > 1s | count"),
+    ] {
+        let query = query.as_str();
+        assert!(db.postgres(&translator.compile(query, Dialect::Postgres).unwrap()).is_err(), "postgres: {query}");
+        assert!(db.mysql(&translator.compile(query, Dialect::MySql).unwrap()).is_err(), "mysql: {query}");
+        let error = db.sqlite(&translator.compile(query, Dialect::Sqlite).unwrap()).unwrap_err();
+        assert!(error.contains("integer overflow"), "sqlite: {query}: {error}");
+    }
+    // One such value alone is fine.
+    expect_calls(&[(&format!("C | where id == 5 | summarize x = avg({large})"), "8640000000000000000")]);
+}
+
+#[test]
 fn stored_datetimes_out_of_range_fail() {
     let schema = Schema::new([calls_table("C")]).unwrap();
     let policy = AccessPolicy::new().allow_all_rows("C");

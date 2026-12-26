@@ -89,13 +89,13 @@ pub(crate) const FUNCTIONS: &[Entry] = &[
 ];
 
 pub(crate) const AGGREGATES: &[Entry] = &[
-    entry("avg", "avg(number) -> real", "The average, ignoring nulls."),
+    entry("avg", "avg(value)", "The average of numbers as a real, or of timespans as a timespan, ignoring nulls."),
     entry("count", "count() -> long", "The number of rows."),
     entry("countif", "countif(condition) -> long", "The number of rows for which the condition is true."),
     entry("dcount", "dcount(value) -> long", "The exact number of distinct values, ignoring nulls."),
     entry("max", "max(value)", "The largest value, ignoring nulls."),
     entry("min", "min(value)", "The smallest value, ignoring nulls."),
-    entry("sum", "sum(number)", "The sum, ignoring nulls. The sum of no values is 0."),
+    entry("sum", "sum(value)", "The sum of numbers or timespans, ignoring nulls. The sum of no values is 0."),
 ];
 
 /// Functions that exist in KQL but not here, with the reason or an alternative.

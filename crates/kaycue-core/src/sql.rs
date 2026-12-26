@@ -160,7 +160,7 @@ impl Writer {
                 }
                 self.unchecked.clear();
                 for (id, aggregate) in aggregates {
-                    if let Aggregate::Sum(e) = aggregate {
+                    if let Aggregate::Sum(e) | Aggregate::AvgTimespan(e) = aggregate {
                         self.note_overflow(*id, e);
                     }
                 }
@@ -271,20 +271,30 @@ impl Writer {
     fn aggregate(&mut self, aggregate: &Aggregate) -> String {
         match aggregate {
             Aggregate::Count => "COUNT(*)".into(),
+            Aggregate::AvgTimespan(e) => {
+                let (sum, count) = (self.sum(e), self.value(e));
+                let divide = if self.dialect == Dialect::MySql { "DIV" } else { "/" };
+                format!("({sum} {divide} NULLIF(COUNT({count}), 0))")
+            }
+            Aggregate::Sum(e) => self.sum(e),
             Aggregate::CountIf(e) => format!("COUNT(CASE WHEN {} THEN 1 END)", self.truth(e)),
             Aggregate::CountDistinct(e) => format!("COUNT(DISTINCT {})", self.checked(e)),
             Aggregate::Avg(e) => format!("AVG({})", self.value(e)),
             Aggregate::Min(e) => format!("MIN({})", self.checked(e)),
             Aggregate::Max(e) => format!("MAX({})", self.checked(e)),
-            Aggregate::Sum(e) if e.ty == ScalarType::Real => format!(
-                "COALESCE(SUM({}), 0{})",
-                self.value(e),
-                if self.dialect == Dialect::Sqlite { ".0" } else { "" }
-            ),
-            Aggregate::Sum(e) if self.is_postgres() => format!("CAST(COALESCE(SUM({}), 0) AS bigint)", self.value(e)),
+        }
+    }
+
+    fn sum(&mut self, e: &Expr) -> String {
+        if e.ty == ScalarType::Real {
+            let zero = if self.dialect == Dialect::Sqlite { "0.0" } else { "0" };
+            return format!("COALESCE(SUM({}), {zero})", self.value(e));
+        }
+        match self.dialect {
+            Dialect::Postgres => format!("CAST(COALESCE(SUM({}), 0) AS bigint)", self.value(e)),
             // SQLite reports an error itself if an integer sum overflows.
-            Aggregate::Sum(e) if self.dialect == Dialect::Sqlite => format!("COALESCE(SUM({}), 0)", self.value(e)),
-            Aggregate::Sum(e) => {
+            Dialect::Sqlite => format!("COALESCE(SUM({}), 0)", self.value(e)),
+            Dialect::MySql => {
                 // A MySQL cast silently clamps a sum that is too large. Adding the limit again
                 // in that case makes MySQL report an overflow instead.
                 let mut sum = || format!("SUM({})", self.value(e));

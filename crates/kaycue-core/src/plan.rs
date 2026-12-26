@@ -63,10 +63,14 @@ pub(crate) enum Aggregate {
     Count,
     CountIf(Expr),
     CountDistinct(Expr),
-    /// Zero when there are no values. A `long` sum that does not fit in 64 bits is an error.
+    /// Zero when there are no values. A `long` or `timespan` sum that does not fit in 64 bits is
+    /// an error.
     Sum(Expr),
     /// The argument is always `real`.
     Avg(Expr),
+    /// The mean of timespans, cut off toward zero. Null when there are no values. It is an error if
+    /// their sum does not fit in 64 bits.
+    AvgTimespan(Expr),
     Min(Expr),
     Max(Expr),
 }

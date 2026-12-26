@@ -817,7 +817,7 @@ impl Binder {
             };
             let (aggregate, ty) = self.aggregate_call(name, args, span)?;
             let id = self.new_column(1);
-            let may_overflow = matches!(&aggregate, Aggregate::Sum(e) if e.may_overflow);
+            let may_overflow = matches!(&aggregate, Aggregate::Sum(e) | Aggregate::AvgTimespan(e) if e.may_overflow);
             if may_overflow {
                 self.overflowing.insert(id);
             }
@@ -951,7 +951,7 @@ impl Binder {
         let ty = arg.ty;
         let accepted: &[ScalarType] = match name.name.as_str() {
             "countif" => &[Bool],
-            "sum" | "avg" => &[Long, Real],
+            "sum" | "avg" => &[Long, Real, Timespan],
             "min" | "max" => &[Long, Real, DateTime, Timespan],
             _ => &[ty],
         };
@@ -961,6 +961,7 @@ impl Binder {
         Ok(match name.name.as_str() {
             "countif" => (Aggregate::CountIf(arg), Long),
             "sum" => (Aggregate::Sum(arg), ty),
+            "avg" if ty == Timespan => (Aggregate::AvgTimespan(arg), ty),
             "avg" => (Aggregate::Avg(to_real(arg)), Real),
             "min" => (Aggregate::Min(arg), ty),
             "max" => (Aggregate::Max(arg), ty),
