@@ -137,7 +137,16 @@ class CasesTest {
                 if (column.size() == 2) {
                     table.column(name, type);
                 } else {
-                    table.column(name, type, TimeUnit.fromName(column.get(2).getAsJsonObject().get("unit").getAsString()));
+                    JsonObject options = column.get(2).getAsJsonObject();
+                    TimeUnit unit = options.has("unit") ? TimeUnit.fromName(options.get("unit").getAsString()) : null;
+                    String source = options.has("source") ? options.get("source").getAsString() : null;
+                    if (source == null) {
+                        table.column(name, type, unit);
+                    } else if (unit == null) {
+                        table.column(name, type, source);
+                    } else {
+                        table.column(name, type, unit, source);
+                    }
                 }
             }
             schema.put(wire.get("name").getAsString(), table);

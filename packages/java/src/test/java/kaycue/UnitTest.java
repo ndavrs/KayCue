@@ -209,7 +209,12 @@ class UnitTest {
         }
         rejected(() -> new Table().column("a", null));
         rejected(() -> new Table().column("a", null, TimeUnit.SECONDS));
-        rejected(() -> new Table().column("a", DATETIME, null));
+        rejected(() -> new Table().column("a", DATETIME, (TimeUnit) null));
+        rejected(() -> new Table().column("a", DATETIME, (String) null));
+        rejected(() -> new Table().column("a", DATETIME, TimeUnit.SECONDS, null));
+        rejected(() -> new Table().column("a", DATETIME, null, "b"));
+        rejected(() -> new Table().column("a", LONG, "\udc00"));
+        rejected(() -> new KayCue(Map.of("T", new Table().column("a", LONG, "b").column("b", LONG))));
         rejected(() -> new Table().column(null, LONG));
         rejected(() -> new Table().source((String[]) null));
         rejected(() -> new Table().source("a", null));
@@ -229,6 +234,17 @@ class UnitTest {
         rejected(() -> ColumnType.fromName("integer"));
         rejected(() -> TimeUnit.fromName("minutes"));
         rejected(() -> TimeUnit.fromName(null));
+    }
+
+    @Test
+    void columnsCanHaveAnotherNameInTheDatabase() {
+        Table calls = new Table().column("level", STRING, "severity").column("ts", DATETIME, TimeUnit.SECONDS, "created");
+        KayCue other = new KayCue(Map.of("Calls", calls));
+        CompiledQuery query = other.forUser(Map.of("Calls", Access.where("level", "error")))
+                .compile("Calls | where ts > datetime(2024-01-01)", Dialect.POSTGRES);
+        assertEquals(List.of("level", "ts"), query.columns().stream().map(CompiledQuery.Column::name).toList());
+        assertTrue(query.sql().contains("t.\"severity\"") && query.sql().contains("t.\"created\""), query.sql());
+        rejected(() -> other.forUser(Map.of("Calls", Access.where("severity", "error"))));
     }
 
     @Test
@@ -343,8 +359,10 @@ class UnitTest {
         Table calls = new Table().column("id", LONG).column("ts", DATETIME, TimeUnit.MILLISECONDS)
                 .column("started", DATETIME, TimeUnit.SECONDS).column("d", ColumnType.TIMESPAN, TimeUnit.MILLISECONDS)
                 .column("us", ColumnType.TIMESPAN, TimeUnit.MICROSECONDS);
-        UserQueries limited = new KayCue(Map.of("Events", events(), "Calls", calls))
-                .forUser(Map.of("Events", tenant(42), "Calls", Access.allRows()), 1000);
+        Table renamed = new Table().column("id", LONG).column("count", LONG, "n")
+                .column("duration", ColumnType.TIMESPAN, TimeUnit.MILLISECONDS, "duration_ms");
+        UserQueries limited = new KayCue(Map.of("Events", events(), "Calls", calls, "Renamed", renamed))
+                .forUser(Map.of("Events", tenant(42), "Calls", Access.allRows(), "Renamed", Access.allRows()), 1000);
         for (String line : Files.readAllLines(QUERIES)) {
             CompiledQuery compiled = limited.compile(line, Dialect.POSTGRES);
             String sql = compiled.sql();

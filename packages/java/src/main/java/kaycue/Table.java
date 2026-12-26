@@ -26,35 +26,63 @@ public final class Table {
     }
 
     /** Adds a column. The name must match the database exactly. */
-    public synchronized Table column(String name, ColumnType type) {
-        columns.add(wireColumn(name, type));
-        return this;
+    public Table column(String name, ColumnType type) {
+        return add(name, type, new JsonObject());
+    }
+
+    /**
+     * Adds a column that has another name in the database.
+     *
+     * @param name the name in KQL, which results and access rules also use
+     * @param source the name in the database
+     */
+    public Table column(String name, ColumnType type, String source) {
+        JsonObject options = new JsonObject();
+        options.add("source", Wire.string(source, "The source name of the column '" + name + "'"));
+        return add(name, type, options);
     }
 
     /**
      * Adds a {@code DATETIME} or {@code TIMESPAN} column that the database stores as an integer number of units. For a
      * {@code DATETIME}, the number counts from 1970-01-01 UTC. The name must match the database exactly.
      */
-    public synchronized Table column(String name, ColumnType type, TimeUnit unit) {
-        JsonArray column = wireColumn(name, type);
+    public Table column(String name, ColumnType type, TimeUnit unit) {
+        return add(name, type, unitOptions(name, unit));
+    }
+
+    /**
+     * Adds a column that the database stores as an integer number of units, under another name.
+     *
+     * @param name the name in KQL, which results and access rules also use
+     * @param source the name in the database
+     */
+    public Table column(String name, ColumnType type, TimeUnit unit, String source) {
+        JsonObject options = unitOptions(name, unit);
+        options.add("source", Wire.string(source, "The source name of the column '" + name + "'"));
+        return add(name, type, options);
+    }
+
+    private static JsonObject unitOptions(String name, TimeUnit unit) {
         if (unit == null) {
             throw new KayCueConfigException("The unit of the column '" + name + "' is null.");
         }
         JsonObject options = new JsonObject();
         options.addProperty("unit", unit.wireName);
-        column.add(options);
-        columns.add(column);
-        return this;
+        return options;
     }
 
-    private static JsonArray wireColumn(String name, ColumnType type) {
+    private synchronized Table add(String name, ColumnType type, JsonObject options) {
         if (type == null) {
             throw new KayCueConfigException("The column '" + name + "' has no type.");
         }
         JsonArray column = new JsonArray();
         column.add(Wire.string(name, "A column name"));
         column.add(type.wireName);
-        return column;
+        if (!options.isEmpty()) {
+            column.add(options);
+        }
+        columns.add(column);
+        return this;
     }
 
     synchronized JsonObject toWire(String name) {
