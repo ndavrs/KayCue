@@ -52,13 +52,14 @@ module KayCue
     # - `columns` lists the columns and their types: bool, long, real, string, or datetime. The
     #   names must match the database exactly. A datetime or timespan that the database stores as an
     #   integer needs a hash with its unit: seconds, milliseconds, or microseconds. For a datetime, the
-    #   number counts from 1970-01-01 UTC.
+    #   number counts from 1970-01-01 UTC. The hash can also have a `source`, which is the column's
+    #   name in the database. Access rules always use the KQL name.
     # - `source` is the name in the database, such as `["public", "events"]`. The default is the
     #   table's KQL name.
     #
     #   KayCue::Schema.new(tables: {
     #     Events: { source: ["public", "events"], columns: { tenant_id: :long, level: :string } },
-    #     Calls: { columns: { duration: { type: :timespan, unit: :milliseconds } } },
+    #     Calls: { columns: { duration: { type: :timespan, unit: :milliseconds, source: :duration_ms } } },
     #   })
     def initialize(tables:)
       @core = Core.new(Wire.tables(tables))
