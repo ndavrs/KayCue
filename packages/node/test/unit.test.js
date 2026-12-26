@@ -130,6 +130,10 @@ test("rejects an invalid schema", () => {
     { T: { columns: { a: { type: "datetime", unit: 1000 } } } },
     { T: { columns: { a: { type: "datetime", unit: "s" } } } },
     { T: { columns: { a: { type: "timespan" } } } },
+    { T: { columns: { a: { type: "long", source: undefined } } } },
+    { T: { columns: { a: { type: "long", source: ["b"] } } } },
+    { T: { columns: { a: { type: "long", source: "" } } } },
+    { T: { columns: { a: { type: "long", source: "b" }, b: "long" } } },
   ]) {
     assert.throws(() => new KayCue({ tables }), KayCueConfigError, inspect(tables));
   }
@@ -142,6 +146,18 @@ test("reads datetimes and timespans that are stored as integers", () => {
   const query = calls.forUser({ tables: { Calls: { allRows: true } } }).compile("Calls | where ts > datetime(2024-01-01) and d > 1m", "sqlite");
   assert.deepEqual(query.params, [1704067200000n, 60n]);
   assert.deepEqual(query.columns.map((c) => c.type), ["long", "datetime", "timespan"]);
+});
+
+test("columns can have another name in the database", () => {
+  const level = { type: "string", source: "severity" };
+  const ts = { type: "datetime", unit: "seconds", source: "created" };
+  const calls = new KayCue({ tables: { Calls: { columns: { level, ts } } } });
+  const query = calls
+    .forUser({ tables: { Calls: { where: { level: "error" } } } })
+    .compile("Calls | where ts > datetime(2024-01-01)", "postgres");
+  assert.deepEqual(query.columns.map((c) => c.name), ["level", "ts"]);
+  assert.match(query.sql, /t\."severity".*t\."created"/);
+  assert.throws(() => calls.forUser({ tables: { Calls: { where: { severity: "error" } } } }), KayCueConfigError);
 });
 
 test("rejects arguments of the wrong type", () => {

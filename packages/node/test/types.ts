@@ -27,3 +27,6 @@ new KayCue({ tables: { T: { columns: { a: { type: "datetime", unit: "minutes" } 
 new KayCue({ tables: { T: { columns: { a: { type: "string", unit: "seconds" } } } } });
 const plain: Record<string, ColumnType> = { a: "long" };
 new KayCue({ tables: { T: { columns: plain } } });
+new KayCue({
+  tables: { T: { columns: { a: { type: "long", source: "b" }, c: { type: "timespan", unit: "seconds", source: "d" } } } },
+});

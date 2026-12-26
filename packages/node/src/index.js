@@ -82,24 +82,24 @@ function wireAccess(tables) {
   });
 }
 
-/** A column is the name of its type, or an object that also has the unit of a stored integer. */
+/** A column is the name of its type, or an object that can also have a unit and a source. */
 function wireColumn(name, column, table) {
   if (typeof column === "string") {
     return [name, column];
   }
   const what = `The column '${name}' of the table '${table}'`;
-  checkOptions(column, ["type", "unit"], what);
-  const { type, unit } = column;
+  checkOptions(column, ["type", "unit", "source"], what);
+  const { type, ...options } = column;
   if (typeof type !== "string") {
     throw new KayCueConfigError(`${what} needs a 'type'.`);
   }
-  if (!("unit" in column)) {
-    return [name, type];
+  for (const [option, value] of Object.entries(options)) {
+    // JSON would silently drop an undefined value.
+    if (typeof value !== "string") {
+      throw new KayCueConfigError(`${what}: '${option}' must be a string, but it is ${String(value)}.`);
+    }
   }
-  if (typeof unit !== "string") {
-    throw new KayCueConfigError(`${what}: 'unit' must be a string, but it is ${String(unit)}.`);
-  }
-  return [name, type, { unit }];
+  return Object.keys(options).length === 0 ? [name, type] : [name, type, options];
 }
 
 function wireTables(tables) {
