@@ -10,7 +10,7 @@ use KayCue\Internal\Wire;
 /**
  * Holds the schema. Create one when the application starts, and reuse it.
  *
- * @phpstan-type TableDefinition array{source?: string|list<string>, columns: array<array-key, string|array{type: string, unit?: string}>}
+ * @phpstan-type TableDefinition array{source?: string|list<string>, columns: array<array-key, string|array{type: string, unit?: string, source?: string}>}
  * @phpstan-type FilterValue bool|int|float|string
  * @phpstan-type AccessRule array{where: non-empty-array<array-key, FilterValue|list<FilterValue>>, hide?: list<string>}|array{allRows: true, hide?: list<string>}
  */
@@ -25,6 +25,7 @@ final readonly class KayCue
      *     A `datetime` or `timespan` that the database stores as an integer needs an array with its unit, such as
      *     `['type' => 'datetime', 'unit' => 'milliseconds']`. The units are `seconds`, `milliseconds`, and
      *     `microseconds`. For a `datetime`, the number counts from 1970-01-01 UTC.
+     *     The array can also have a `source`, which is the column's name in the database.
      * @param string|null $library The path of the Wasmtime library, if `kaycue-install` did not install it.
      *     Its major version must be 48.
      * @param string|null $cacheDir A directory for compiled machine code, which makes the start much faster. Anyone
