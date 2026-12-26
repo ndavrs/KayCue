@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 
 namespace KayCue;
@@ -33,14 +34,50 @@ public enum ColumnType
     /// <summary>A point in time.</summary>
     DateTime,
 
-    /// <summary>A whole number of microseconds. Only query results can have this type, and not tables.</summary>
+    /// <summary>
+    /// A duration. A table column of this type needs a <see cref="TimeUnit"/>. Query results contain a whole number of
+    /// microseconds.
+    /// </summary>
     TimeSpan,
+}
+
+/// <summary>The unit of a datetime or timespan that the database stores as an integer.</summary>
+public enum TimeUnit
+{
+    /// <summary>Whole seconds.</summary>
+    Seconds = 1,
+
+    /// <summary>Whole milliseconds.</summary>
+    Milliseconds,
+
+    /// <summary>Whole microseconds.</summary>
+    Microseconds,
+}
+
+/// <summary>
+/// Describes a column of a table. Tuples such as <c>("id", ColumnType.Long)</c> and
+/// <c>("ts", ColumnType.DateTime, TimeUnit.Milliseconds)</c> convert to this type implicitly.
+/// </summary>
+/// <param name="Name">The name, which must match the database exactly.</param>
+/// <param name="Type">The KQL type.</param>
+/// <param name="Unit">
+/// Means that the database stores a datetime or timespan as an integer number of units. For a datetime, the number
+/// counts from 1970-01-01 UTC. If it is null, the column has the database's own type.
+/// </param>
+public readonly record struct ColumnDefinition(string Name, ColumnType Type, TimeUnit? Unit = null)
+{
+    /// <summary>Describes a column that has the database's own type.</summary>
+    public static implicit operator ColumnDefinition((string Name, ColumnType Type) column) => new(column.Name, column.Type);
+
+    /// <summary>Describes a column that the database stores as an integer number of units.</summary>
+    public static implicit operator ColumnDefinition((string Name, ColumnType Type, TimeUnit Unit) column) =>
+        new(column.Name, column.Type, column.Unit);
 }
 
 /// <summary>Describes a table that users can query. It cannot be changed after it is created.</summary>
 public sealed class TableDefinition
 {
-    private readonly (string Name, ColumnType Type)[] _columns;
+    private readonly ColumnDefinition[] _columns;
     private readonly string[]? _source;
 
     /// <summary>Describes a table.</summary>
@@ -49,13 +86,25 @@ public sealed class TableDefinition
     /// The name in the database, such as <c>["public", "events"]</c>. The default is the table's KQL name.
     /// </param>
     /// <exception cref="KayCueConfigException">A list or a name is null.</exception>
+    [OverloadResolutionPriority(1)]
     public TableDefinition(IEnumerable<(string Name, ColumnType Type)> columns, IEnumerable<string>? source = null)
+        : this(columns?.Select(column => (ColumnDefinition)column)!, source)
+    {
+    }
+
+    /// <summary>Describes a table that has datetimes or timespans which the database stores as integers.</summary>
+    /// <param name="columns">The columns, in order. The names must match the database exactly.</param>
+    /// <param name="source">
+    /// The name in the database, such as <c>["public", "events"]</c>. The default is the table's KQL name.
+    /// </param>
+    /// <exception cref="KayCueConfigException">A list or a name is null.</exception>
+    public TableDefinition(IEnumerable<ColumnDefinition> columns, IEnumerable<string>? source = null)
     {
         _columns = Wire.Copy(columns, "The list of columns");
         _source = source?.ToArray();
-        foreach (var (name, _) in _columns)
+        foreach (var column in _columns)
         {
-            Wire.Text(name, "The name of a column");
+            Wire.Text(column.Name, "The name of a column");
         }
         foreach (var part in _source ?? [])
         {
@@ -69,11 +118,17 @@ public sealed class TableDefinition
         writer.WriteString("name", name);
         writer.WriteStrings("source", _source ?? [name]);
         writer.WriteStartArray("columns");
-        foreach (var (column, type) in _columns)
+        foreach (var (column, type, unit) in _columns)
         {
             writer.WriteStartArray();
             writer.WriteStringValue(column);
             writer.WriteStringValue(Wire.Name(type));
+            if (unit is { } value)
+            {
+                writer.WriteStartObject();
+                writer.WriteString("unit", Wire.Name(value));
+                writer.WriteEndObject();
+            }
             writer.WriteEndArray();
         }
         writer.WriteEndArray();
