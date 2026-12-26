@@ -234,6 +234,13 @@ final class KayCueTest extends TestCase
         yield 'columns as a list' => [['columns' => ['a', 'b']]];
         yield 'an unknown type' => [['columns' => ['a' => 'integer']]];
         yield 'a type that is not a string' => [['columns' => ['a' => null]]];
+        yield 'a column as a list' => [['columns' => ['a' => ['datetime', 'seconds']]]];
+        yield 'a column without a type' => [['columns' => ['a' => ['unit' => 'seconds']]]];
+        yield 'a misspelled unit option' => [['columns' => ['a' => ['type' => 'datetime', 'units' => 'seconds']]]];
+        yield 'a null unit' => [['columns' => ['a' => ['type' => 'datetime', 'unit' => null]]]];
+        yield 'a number as a unit' => [['columns' => ['a' => ['type' => 'datetime', 'unit' => 1000]]]];
+        yield 'an unknown unit' => [['columns' => ['a' => ['type' => 'datetime', 'unit' => 's']]]];
+        yield 'a timespan without a unit' => [['columns' => ['a' => ['type' => 'timespan']]]];
         yield 'a misspelled option' => [['columns' => ['a' => 'long'], 'sorce' => 't']];
         yield 'a source that is not a string' => [['columns' => ['a' => 'long'], 'source' => [1]]];
         yield 'a null source' => [['columns' => ['a' => 'long'], 'source' => null]];
@@ -289,6 +296,19 @@ final class KayCueTest extends TestCase
         self::assertSame(3, (new Utf16Offsets('aé😀'))->toByte(3));
         $this->expectException(\ValueError::class);
         $offsets->toByte(-1);
+    }
+
+    public function testReadsDatetimesAndTimespansThatAreStoredAsIntegers(): void
+    {
+        $kaycue = new KayCue(['Calls' => ['columns' => [
+            'id' => ['type' => 'long'],
+            'ts' => ['type' => 'datetime', 'unit' => 'milliseconds'],
+            'd' => ['type' => 'timespan', 'unit' => 'seconds'],
+        ]]]);
+        $query = $kaycue->forUser(['Calls' => ['allRows' => true]])
+            ->compile('Calls | where ts > datetime(2024-01-01) and d > 1m', 'sqlite');
+        self::assertSame([1704067200000, 60], $query->params);
+        self::assertEquals([new Column('id', 'long'), new Column('ts', 'datetime'), new Column('d', 'timespan')], $query->columns);
     }
 
     public function testSurvivesUnusualTextAndKeepsSchemasSeparate(): void

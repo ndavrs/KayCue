@@ -29,15 +29,36 @@ final class Wire
                 throw new ConfigException("The table '{$name}' needs 'columns'.");
             }
             $pairs = [];
-            foreach ($columns as $column => $type) {
-                if (!is_string($type)) {
-                    throw new ConfigException("The table '{$name}': the type of '{$column}' must be a string.");
-                }
-                $pairs[] = [(string) $column, $type];
+            foreach ($columns as $column => $definition) {
+                $pairs[] = [(string) $column, ...self::column($definition, "The table '{$name}': the column '{$column}'")];
             }
             $wire[] = ['name' => (string) $name, 'source' => $source, 'columns' => $pairs];
         }
         return self::json($wire);
+    }
+
+    /**
+     * A column is the name of its type, or an array that also has the unit of a stored integer.
+     *
+     * @return array{0: string, 1?: array{unit: string}}
+     */
+    private static function column(mixed $column, string $what): array
+    {
+        if (is_string($column)) {
+            return [$column];
+        }
+        $column = self::options($column, ['type', 'unit'], $what);
+        $type = $column['type'] ?? null;
+        if (!is_string($type)) {
+            throw new ConfigException("{$what} needs a 'type', which must be a string.");
+        }
+        if (!array_key_exists('unit', $column)) {
+            return [$type];
+        }
+        if (!is_string($column['unit'])) {
+            throw new ConfigException("{$what}: 'unit' must be a string.");
+        }
+        return [$type, ['unit' => $column['unit']]];
     }
 
     /** @param array<mixed> $tables */
