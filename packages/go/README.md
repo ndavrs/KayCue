@@ -123,6 +123,7 @@ Treat these rules as one layer of protection. A user may learn something about h
 | `DateTime` | `timestamptz`, or `timestamp` holding UTC | `TIMESTAMP`, or `DATETIME` holding UTC | `TEXT` holding ISO 8601 dates |
 | `DateTime` with a unit | any signed integer type | the same | the same |
 | `Timespan`, always with a unit | any signed integer type | the same | the same |
+| `Dynamic` | `jsonb`, `json` | `JSON` | `TEXT` holding JSON |
 
 If the database stores a `DateTime` or `Timespan` as an integer, declare its unit, which is `Seconds`, `Milliseconds`, or `Microseconds`. For a `DateTime`, the number counts from 1970-01-01 UTC, like a Unix timestamp:
 
@@ -138,6 +139,20 @@ Users then write queries such as `where created_at > ago(1h) and duration > 30s`
 SQLite has no datetime type. KayCue reads text such as `2024-01-31`, `2024-01-31 10:30:00`, and `2024-01-31T10:30:00.5+05:30`, and treats it as UTC if it has no offset. Numbers, such as Unix timestamps, need a unit. If a query reads one without it, SQLite reports an "integer overflow" error, because it has no other way to report a bad value.
 
 Some comparisons cannot use an index: `String` and `Real` columns on MySQL, and `Real` columns and `DateTime` columns without a unit on SQLite. For large tables, use a `Long` column, or a `DateTime` with a unit, in `Where`.
+
+### Query JSON
+
+Users read the parts of a `Dynamic` column with paths, and convert them with `tostring()`, `tolong()`, `toreal()`, or `tobool()`:
+
+```kusto
+Events | where tostring(input.command) contains 'ls' and tolong(input['exit code']) > 0 | project input.args[0]
+```
+
+- A part that does not exist is null, and so is a value that cannot be converted.
+- A `Dynamic` result is JSON text. Every database returns the same JSON value, but the order of the keys, the spaces, and the form of some numbers differ.
+- An object must not contain a key twice, because the databases read different values then.
+- Some conversions make the query fail, because Kusto's documentation does not define their result. Examples are `tostring()` of an object, and `tolong()` of `1.5`.
+- SQLite needs version 3.38 for this. A `Dynamic` column cannot be used in a row filter.
 
 ### Rename columns
 
