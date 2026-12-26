@@ -1,12 +1,23 @@
 export type Dialect = "postgres" | "mysql" | "sqlite";
-export type ColumnType = "bool" | "long" | "real" | "string" | "datetime";
+export type ColumnType = "bool" | "long" | "real" | "string" | "datetime" | "timespan";
+/** The unit of a datetime or timespan that the database stores as an integer. */
+export type TimeUnit = "seconds" | "milliseconds" | "microseconds";
 export type FilterValue = boolean | number | bigint | string;
+
+/**
+ * A column with the database's own type for its KQL type, or a datetime or timespan that the database stores as an
+ * integer number of units. For a datetime, the number counts from 1970-01-01 UTC. A timespan always needs a unit.
+ */
+export type ColumnDefinition =
+  | Exclude<ColumnType, "timespan">
+  | { type: Exclude<ColumnType, "timespan">; unit?: never }
+  | { type: "datetime" | "timespan"; unit: TimeUnit };
 
 export interface TableDefinition {
   /** The name in the database, such as `["public", "events"]`. The default is the table's KQL name. */
   source?: string | string[];
   /** The columns and their types. The names must match the database exactly. */
-  columns: Record<string, ColumnType>;
+  columns: Record<string, ColumnDefinition>;
 }
 
 /** What one user may read in one table. */
@@ -51,7 +62,8 @@ export interface CompiledQuery {
   sql: string;
   /** The values to bind, in order. Integers are bigint values. */
   params: (boolean | number | bigint | string)[];
-  columns: { name: string; type: ColumnType | "timespan" }[];
+  /** The result columns. A timespan is a whole number of microseconds. */
+  columns: { name: string; type: ColumnType }[];
 }
 
 export interface CompletionItem {
