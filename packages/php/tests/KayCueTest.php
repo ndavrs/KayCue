@@ -240,6 +240,12 @@ final class KayCueTest extends TestCase
         yield 'a null unit' => [['columns' => ['a' => ['type' => 'datetime', 'unit' => null]]]];
         yield 'a number as a unit' => [['columns' => ['a' => ['type' => 'datetime', 'unit' => 1000]]]];
         yield 'an unknown unit' => [['columns' => ['a' => ['type' => 'datetime', 'unit' => 's']]]];
+        yield 'a null storage' => [['columns' => ['a' => ['type' => 'bool', 'storage' => null]]]];
+        yield 'an unknown storage' => [['columns' => ['a' => ['type' => 'bool', 'storage' => 'Text']]]];
+        yield 'text storage for a long' => [['columns' => ['a' => ['type' => 'long', 'storage' => 'text']]]];
+        yield 'a null key' => [['columns' => ['a' => 'long'], 'key' => null]];
+        yield 'a key as a list' => [['columns' => ['a' => 'long'], 'key' => ['a']]];
+        yield 'an unknown key' => [['columns' => ['a' => 'long'], 'key' => 'b']];
         yield 'a null column source' => [['columns' => ['a' => ['type' => 'long', 'source' => null]]]];
         yield 'a column source as a list' => [['columns' => ['a' => ['type' => 'long', 'source' => ['b']]]]];
         yield 'an empty column source' => [['columns' => ['a' => ['type' => 'long', 'source' => '']]]];
@@ -318,6 +324,20 @@ final class KayCueTest extends TestCase
             ->compile('Calls | where ts > datetime(2024-01-01) and d > 1m', 'sqlite');
         self::assertSame([1704067200000, 60], $query->params);
         self::assertEquals([new Column('id', 'long'), new Column('ts', 'datetime'), new Column('d', 'timespan')], $query->columns);
+    }
+
+    public function testReadsBooleansThatAreStoredAsTextAndCarriesTheKey(): void
+    {
+        $columns = ['id' => 'long', 'failed' => ['type' => 'bool', 'storage' => 'text']];
+        $kaycue = new KayCue(['Runs' => ['columns' => $columns, 'key' => 'id']]);
+        $user = $kaycue->forUser(['Runs' => ['where' => ['failed' => true]]]);
+        $query = $user->compile('Runs | project failed', 'sqlite');
+        self::assertSame(['true'], $query->params);
+        self::assertEquals([new Column('failed', 'bool')], $query->columns);
+        self::assertEquals(new Column('kaycue_key', 'long'), $query->key);
+        self::assertNull($user->compile('Runs | count', 'sqlite')->key);
+        $this->expectException(ConfigException::class);
+        $kaycue->forUser(['Runs' => ['allRows' => true, 'hide' => ['id']]]);
     }
 
     public function testSuggestsTheKnownPathsOfADynamicColumn(): void

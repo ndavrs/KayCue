@@ -21,7 +21,7 @@ final class Wire
     {
         $wire = [];
         foreach ($tables as $name => $table) {
-            $table = self::options($table, ['source', 'columns'], "The table '{$name}'");
+            $table = self::options($table, ['source', 'columns', 'key'], "The table '{$name}'");
             $source = array_key_exists('source', $table) ? $table['source'] : (string) $name;
             $source = is_string($source) ? [$source] : self::names($source, "The table '{$name}': 'source'");
             $columns = $table['columns'] ?? null;
@@ -32,13 +32,20 @@ final class Wire
             foreach ($columns as $column => $definition) {
                 $pairs[] = [(string) $column, ...self::column($definition, "The table '{$name}': the column '{$column}'")];
             }
-            $wire[] = ['name' => (string) $name, 'source' => $source, 'columns' => $pairs];
+            $entry = ['name' => (string) $name, 'source' => $source, 'columns' => $pairs];
+            if (array_key_exists('key', $table)) {
+                if (!is_string($table['key'])) {
+                    throw new ConfigException("The table '{$name}': 'key' must be the name of a column.");
+                }
+                $entry['key'] = $table['key'];
+            }
+            $wire[] = $entry;
         }
         return self::json($wire);
     }
 
     /**
-     * A column is the name of its type, or an array that can also have a unit, a source, and known paths.
+     * A column is the name of its type, or an array that can also have a unit, a storage, a source, and known paths.
      *
      * @return array{0: string, 1?: non-empty-array<string|list<array{string, string}>>}
      */
@@ -47,7 +54,7 @@ final class Wire
         if (is_string($column)) {
             return [$column];
         }
-        $column = self::options($column, ['type', 'unit', 'source', 'paths'], $what);
+        $column = self::options($column, ['type', 'unit', 'storage', 'source', 'paths'], $what);
         $type = $column['type'] ?? null;
         if (!is_string($type)) {
             throw new ConfigException("{$what} needs a 'type', which must be a string.");

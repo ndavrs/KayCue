@@ -10,7 +10,7 @@ use KayCue\Internal\Wire;
 /**
  * Holds the schema. Create one when the application starts, and reuse it.
  *
- * @phpstan-type TableDefinition array{source?: string|list<string>, columns: array<array-key, string|array{type: string, unit?: string, source?: string, paths?: array<array-key, string>}>}
+ * @phpstan-type TableDefinition array{source?: string|list<string>, columns: array<array-key, string|array{type: string, unit?: string, storage?: string, source?: string, paths?: array<array-key, string>}>, key?: string}
  * @phpstan-type FilterValue bool|int|float|string
  * @phpstan-type AccessRule array{where: non-empty-array<array-key, FilterValue|list<FilterValue>>, hide?: list<string>}|array{allRows: true, hide?: list<string>}
  */
@@ -29,6 +29,10 @@ final readonly class KayCue
      *     For a `dynamic` column, it can have `paths`, which lists paths that the values usually have and their
      *     types, such as `['exit.code' => 'long', 'items[0].id' => 'long']`. An index stands for every element.
      *     This only helps `complete` and `hover`, and changes no query.
+     *     A `bool` that the database stores as the text `true` or `false` needs
+     *     `['type' => 'bool', 'storage' => 'text']`.
+     *     `key` is the column that identifies a row, such as `id`. Results then have its value for every row,
+     *     even if the query drops the column. An access rule cannot hide it.
      * @param string|null $library The path of the Wasmtime library, if `kaycue-install` did not install it.
      *     Its major version must be 48.
      * @param string|null $cacheDir A directory for compiled machine code, which makes the start much faster. Anyone

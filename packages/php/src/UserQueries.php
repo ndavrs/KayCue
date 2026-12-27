@@ -34,7 +34,7 @@ final readonly class UserQueries
     public function compile(string $query, string $dialect): CompiledQuery
     {
         $offsets = new Utf16Offsets($query);
-        /** @var array{diagnostics: WireDiagnostics}|array{sql: string, params: list<bool|int|float|string|array{bigInt: string}>, columns: list<array{name: string, type: string}>} $response */
+        /** @var array{diagnostics: WireDiagnostics}|array{sql: string, params: list<bool|int|float|string|array{bigInt: string}>, columns: list<array{name: string, type: string}>, key: array{name: string, type: string}|null} $response */
         $response = $this->core->call(
             ['method' => 'compile', 'query' => $offsets->text, 'dialect' => $dialect, 'maxRows' => $this->maxRows],
             $this->access,
@@ -50,7 +50,8 @@ final readonly class UserQueries
             default => $param,
         }, $response['params']);
         $columns = array_map(static fn(array $c): Column => new Column($c['name'], $c['type']), $response['columns']);
-        return new CompiledQuery($response['sql'], $params, $columns);
+        $key = $response['key'];
+        return new CompiledQuery($response['sql'], $params, $columns, $key === null ? null : new Column($key['name'], $key['type']));
     }
 
     /**
