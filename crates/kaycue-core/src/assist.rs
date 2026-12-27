@@ -130,7 +130,7 @@ pub(crate) fn complete(text: &str, offset: usize, schema: &Schema, policy: &Acce
         None if tokens.is_empty() => visible_tables(schema, policy)
             .map(|t| CompletionItem {
                 label: t.name.clone(),
-                insert_text: catalog::quote_name(&t.name),
+                insert_text: catalog::quote_table(&t.name),
                 kind: CompletionKind::Table,
                 detail: "table".into(),
                 documentation: String::new(),

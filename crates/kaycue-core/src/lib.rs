@@ -37,6 +37,7 @@
 //! | `Real` | any numeric type, converted to 64-bit floating point | the same | `REAL`, `NUMERIC` |
 //! | `String` | `text`, `varchar`, `char`, with a deterministic collation | any text type | `TEXT` |
 //! | `DateTime` | `timestamptz`, or `timestamp` and `date` holding UTC | `TIMESTAMP`, or `DATETIME` holding UTC | `TEXT` holding ISO 8601 |
+//! | `Bool` with [`Storage::Text`] | any text type holding `true` or `false` | the same | `TEXT` holding `true` or `false` |
 //! | `DateTime` with [`Storage::Integer`] | any signed integer type, counting from 1970-01-01 UTC | the same | the same |
 //! | `Timespan`, always with [`Storage::Integer`] | any signed integer type | the same | the same |
 //! | `Dynamic` | `jsonb`, `json` | `JSON` | `TEXT` holding JSON |
@@ -50,8 +51,14 @@
 //! and every timespan as a whole number of microseconds. A stored integer that is not a datetime
 //! from 0001-01-01 to 9999-12-31 makes a query that reads it fail.
 //!
+//! [`Storage::Text`] never shows in a result either. A stored text other than `true` and `false`, such as
+//! `TRUE`, makes a query that reads it fail.
+//!
 //! [`Column::source`] gives a column another name in the database. Queries, results, messages about
 //! queries, and the [`AccessPolicy`] use only the KQL name.
+//!
+//! [`Table::key`] names a column that identifies a row. The result then has its value for every row, even
+//! if the query drops the column. [`CompiledQuery::key`] describes it.
 //!
 //! # JSON
 //!
@@ -86,6 +93,10 @@
 //!   does not notice a stored value that is outside the supported range or, on SQLite, not an
 //!   integer. A computed timespan such as `1h + 5m`, and `==` or `!=` with a value that is not a whole
 //!   number of units, still convert the column.
+//! - In the same way, sorting by a column that has [`Storage::Text`], comparing it with `true` or
+//!   `false`, and conditions such as `where failed and not(ok)` use the stored text directly. They do
+//!   not notice any other text, which counts as neither true nor false. MySQL cannot use an index for
+//!   this, or for other text, because the comparison is exact.
 //!
 //! # Platform independence
 //!
@@ -117,6 +128,7 @@ pub const MAX_QUERY_BYTES: usize = 64 * 1024;
 
 /// A column of the result.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ResultColumn {
     /// The column's name.
     pub name: String,
@@ -126,6 +138,7 @@ pub struct ResultColumn {
 
 /// A query that is ready for the application to run.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct CompiledQuery {
     /// The query text. It contains no values from the user's query, only placeholders.
     pub sql: String,
@@ -133,6 +146,13 @@ pub struct CompiledQuery {
     pub params: Vec<Value>,
     /// The result columns, in order.
     pub columns: Vec<ResultColumn>,
+    /// The column that identifies the table row behind each result row. The database returns it as one
+    /// more column after `columns`. It is not a part of what the user asked for, so do not show it.
+    ///
+    /// Its name is never the name of another column, and can differ between queries. This is `None` if the
+    /// table has no [`Table::key`], and after `summarize`, `distinct`, and `count`, because their rows stand
+    /// for several table rows.
+    pub key: Option<ResultColumn>,
 }
 
 /// Translates and analyzes the queries of one user.
@@ -165,8 +185,9 @@ impl<'a> Translator<'a> {
     pub fn compile(&self, query: &str, dialect: Dialect) -> Result<CompiledQuery, Vec<Diagnostic>> {
         let plan = self.plan(query)?;
         let (sql, params) = sql::generate(&plan, dialect);
-        let columns = plan.output.into_iter().map(|c| ResultColumn { name: c.name, ty: c.ty }).collect();
-        Ok(CompiledQuery { sql, params, columns })
+        let column = |c: plan::OutputColumn| ResultColumn { name: c.name, ty: c.ty };
+        let columns = plan.output.into_iter().map(column).collect();
+        Ok(CompiledQuery { sql, params, columns, key: plan.key.map(column) })
     }
 
     /// Returns the errors in a query without translating it.

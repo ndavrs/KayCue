@@ -21,6 +21,9 @@ fn output_matches_golden_file() {
             if dialect == Dialect::Postgres {
                 let columns: Vec<_> = out.columns.iter().map(|c| format!("{}: {}", c.name, c.ty)).collect();
                 writeln!(actual, "columns: {}", columns.join(", ")).unwrap();
+                if let Some(key) = &out.key {
+                    writeln!(actual, "key: {}: {}", key.name, key.ty).unwrap();
+                }
             }
             writeln!(actual, "{dialect:?}: {}\n  {:?}", out.sql, out.params).unwrap();
         }

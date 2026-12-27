@@ -26,6 +26,13 @@ pub fn schema() -> Schema {
                     .source("duration_ms"),
             ),
         Table::new("Docs").source(["app", "docs"]).column("id", ScalarType::Long).column("input", ScalarType::Dynamic),
+        Table::new("Runs")
+            .source(["app", "runs"])
+            .column("id", ScalarType::Long)
+            .column("name", ScalarType::String)
+            .add(Column::new("failed", ScalarType::Bool).stored_as(Storage::Text))
+            .add(Column::new("live", ScalarType::Bool).stored_as(Storage::Text).source("is_live"))
+            .key("id"),
         Table::new("Secrets").column("key", ScalarType::String),
     ])
     .unwrap()
@@ -38,4 +45,5 @@ pub fn policy() -> AccessPolicy {
         .allow_all_rows("Calls")
         .allow_all_rows("Docs")
         .allow_rows("Renamed", RowFilter::equals("count", 1))
+        .allow_rows("Runs", RowFilter::equals("live", true))
 }

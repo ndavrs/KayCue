@@ -6,8 +6,8 @@
 use std::cell::RefCell;
 
 use kaycue::{
-    byte_offset, utf16_offset, AccessPolicy, Column, CompletionKind, Diagnostic, Dialect, RowFilter, ScalarType,
-    Schema, Span, Storage, Table, TimeUnit, Translator, Value,
+    byte_offset, utf16_offset, AccessPolicy, Column, CompletionKind, Diagnostic, Dialect, ResultColumn, RowFilter,
+    ScalarType, Schema, Span, Storage, Table, TimeUnit, Translator, Value,
 };
 use serde::{Deserialize, Deserializer};
 use serde_json::{json, Value as Json};
@@ -92,6 +92,9 @@ struct TableConfig {
     source: Vec<String>,
     /// A list, because the column order matters.
     columns: Vec<ColumnConfig>,
+    /// If a wrapper sends null, it lost a value, so this is an error.
+    #[serde(default, deserialize_with = "not_null")]
+    key: Option<String>,
 }
 
 /// A name and a type, and options if the column has any.
@@ -120,6 +123,9 @@ impl ColumnConfig {
         if options.is_empty() {
             return Err("The options are empty.".into());
         }
+        if options.contains_key("unit") && options.contains_key("storage") {
+            return Err("Use only one of the options 'unit' and 'storage'.".into());
+        }
         for (option, value) in options {
             column = match option.as_str() {
                 "unit" => column.stored_as(Storage::Integer(match value.as_str() {
@@ -128,6 +134,10 @@ impl ColumnConfig {
                     Some("microseconds") => TimeUnit::Microseconds,
                     _ => return Err("The unit must be 'seconds', 'milliseconds', or 'microseconds'.".into()),
                 })),
+                "storage" => match value.as_str() {
+                    Some("text") => column.stored_as(Storage::Text),
+                    _ => return Err("The storage must be 'text'.".into()),
+                },
                 "source" => column.source(value.as_str().ok_or("The source must be a string.")?),
                 "paths" => {
                     let paths: Vec<(String, String)> = serde_json::from_value(value.clone())
@@ -139,7 +149,11 @@ impl ColumnConfig {
                     }
                     column
                 }
-                _ => return Err(format!("The option '{option}' is unknown. Use 'unit', 'source', or 'paths'.")),
+                _ => {
+                    return Err(format!(
+                        "The option '{option}' is unknown. Use 'unit', 'storage', 'source', or 'paths'."
+                    ))
+                }
             };
         }
         Ok(column)
@@ -150,6 +164,11 @@ impl ColumnConfig {
 /// forgets a limit then gets an error, and not an unlimited query.
 fn required<'de, D: Deserializer<'de>, T: Deserialize<'de>>(deserializer: D) -> Result<Option<T>, D::Error> {
     Option::deserialize(deserializer)
+}
+
+/// Reads a value that can be left out, but not be null.
+fn not_null<'de, D: Deserializer<'de>, T: Deserialize<'de>>(deserializer: D) -> Result<Option<T>, D::Error> {
+    T::deserialize(deserializer).map(Some)
 }
 
 /// What the user may read in one table.
@@ -228,6 +247,9 @@ fn build_schema(tables: &[TableConfig]) -> Result<Schema, String> {
             })?;
             let built = column.build(ty).map_err(|e| format!("Table '{}': Column '{name}': {e}", config.name))?;
             table = table.add(built);
+        }
+        if let Some(key) = &config.key {
+            table = table.key(key);
         }
         built.push(table);
     }
@@ -313,13 +335,13 @@ fn handle(state: &mut State, request: &[u8]) -> Result<Json, String> {
                 if let Some(rows) = max_rows {
                     translator = translator.max_rows(rows);
                 }
+                let column = |c: &ResultColumn| json!({ "name": c.name, "type": c.ty.as_str() });
                 match translator.compile(&query, dialect) {
                     Ok(out) => json!({
                         "sql": out.sql,
                         "params": out.params.iter().map(param).collect::<Vec<_>>(),
-                        "columns": out.columns.iter()
-                            .map(|c| json!({ "name": c.name, "type": c.ty.as_str() }))
-                            .collect::<Vec<_>>(),
+                        "columns": out.columns.iter().map(column).collect::<Vec<_>>(),
+                        "key": out.key.as_ref().map(column),
                     }),
                     Err(errors) => json!({ "diagnostics": diagnostics(&query, &errors) }),
                 }
@@ -480,7 +502,13 @@ mod tests {
                 assert!(set(&format!(r#"["a","{ty}",{{"unit":"{unit}"}}]"#)).is_ok(), "{ty} {unit}");
             }
         }
+        assert!(set(r#"["a","bool",{"storage":"text"}]"#).is_ok());
         for column in [
+            r#"["a","bool",{"storage":"Text"}]"#,
+            r#"["a","bool",{"storage":null}]"#,
+            r#"["a","string",{"storage":"text"}]"#,
+            r#"["a","datetime",{"storage":"text"}]"#,
+            r#"["a","datetime",{"storage":"text","unit":"seconds"}]"#,
             r#"["a"]"#,
             r#"["a","datetime",null]"#,
             r#"["a","datetime","seconds"]"#,
@@ -508,6 +536,20 @@ mod tests {
             r#"["a","dynamic",{"paths":[["b[0]","long"],["b[-1]","long"]]}]"#,
         ] {
             assert!(set(column).is_err(), "{column}");
+        }
+    }
+
+    #[test]
+    fn keys_are_exact() {
+        let set = |key: &str| {
+            let table = format!(r#"{{"name":"T","source":["T"],"columns":[["a","long"],["j","dynamic"]]{key}}}"#);
+            let request = format!(r#"{{"method":"setSchema","tables":[{table}]}}"#);
+            handle(&mut State::default(), request.as_bytes())
+        };
+        assert!(set("").is_ok());
+        assert!(set(r#","key":"a""#).is_ok());
+        for key in [r#""b""#, r#""A""#, r#""""#, r#""j""#, "null", r#"["a"]"#] {
+            assert!(set(&format!(r#","key":{key}"#)).is_err(), "{key}");
         }
     }
 

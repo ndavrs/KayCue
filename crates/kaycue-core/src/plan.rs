@@ -19,14 +19,16 @@ pub(crate) struct Plan {
     pub steps: Vec<Step>,
     /// The visible result: a name and the column that supplies it. Ids can repeat.
     pub output: Vec<OutputColumn>,
+    /// Identifies the table row behind each result row. The result has it after the visible columns.
+    pub key: Option<OutputColumn>,
 }
 
 impl Plan {
-    /// Removes the conversions of stored integers that nothing uses. A value that cannot be converted
+    /// Removes the conversions of stored values that nothing uses. A value that cannot be converted
     /// must not fail a query that does not read it, and the databases disagree about whether they
     /// compute an unused column.
     pub fn remove_unused_conversions(&mut self) {
-        let mut used: BTreeSet<ColumnId> = self.output.iter().map(|c| c.id).collect();
+        let mut used: BTreeSet<ColumnId> = self.output.iter().chain(&self.key).map(|c| c.id).collect();
         for step in &self.steps {
             match step {
                 Step::Filter(e) => e.collect_columns(&mut used),
@@ -52,7 +54,9 @@ impl Plan {
         }
         for step in &mut self.steps {
             if let Step::Compute(columns) = step {
-                columns.retain(|(id, e)| !matches!(e.kind, ExprKind::FromUnits { .. }) || used.contains(id));
+                columns.retain(|(id, e)| {
+                    !matches!(e.kind, ExprKind::FromUnits { .. } | ExprKind::FromText(_)) || used.contains(id)
+                });
             }
         }
         self.steps.retain(|step| !matches!(step, Step::Compute(columns) if columns.is_empty()));
@@ -210,6 +214,8 @@ pub(crate) enum ExprKind {
         value: Box<Expr>,
         unit: TimeUnit,
     },
+    /// The Boolean that a stored text means. Every text except `true` and `false` makes the query fail.
+    FromText(Box<Expr>),
     /// A datetime's microseconds since 1970-01-01, divided by the unit, as a `long`. Rounds down,
     /// or up if `round_up`.
     ToUnits {
@@ -305,6 +311,7 @@ impl Expr {
             }
             ExprKind::ToReal(e) => checked(e),
             ExprKind::FromUnits { value, .. } => repeat(&[(6, value.cost)]),
+            ExprKind::FromText(e) => repeat(&[(4, e.cost)]),
             ExprKind::ToUnits { value, .. } => repeat(&[(2, checked(value))]),
             ExprKind::FoldCase { text, .. } => text.cost.saturating_add(26),
             // MySQL tests the type of each value that has an index.
@@ -370,6 +377,7 @@ impl Expr {
             | ExprKind::Negate(e)
             | ExprKind::ToReal(e)
             | ExprKind::FromUnits { value: e, .. }
+            | ExprKind::FromText(e)
             | ExprKind::ToUnits { value: e, .. }
             | ExprKind::Path { base: e, .. }
             | ExprKind::Convert(e)

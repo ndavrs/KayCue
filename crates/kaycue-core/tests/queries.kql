@@ -44,3 +44,9 @@ Docs | where input.command == 'ls' or 'x' != input.a or input.b =~ 'Rare Value' 
 Docs | where input.kind in ('a', 'b') or input.kind !in ('c') or input['x y'] in~ ('D') | project id
 Docs | where input.command contains 'ls' and input.a !startswith_cs 'x' or input.b endswith 'y' | project id
 Docs | where input.ok == true or false != input.ok | extend same = input.command == 'ls' | project id, same
+Runs
+Runs | where failed | project name
+Runs | where not(failed) and (live or failed == true) or failed != false | sort by failed asc, name | project x = failed
+Runs | where isnull(failed) or not(failed == live) | extend id = name, kaycue_key = 1 | top 3 by id
+Runs | extend n = iff(failed, 1, 0) | summarize sum(n), countif(failed) by failed
+Runs | where failed | distinct name | count

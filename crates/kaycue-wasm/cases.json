@@ -39,6 +39,7 @@
             "type": "string"
           }
         ],
+        "key": null,
         "params": [
           {
             "bigInt": "42"
@@ -92,6 +93,7 @@
             "type": "long"
           }
         ],
+        "key": null,
         "params": [
           {
             "bigInt": "42"
@@ -152,6 +154,7 @@
             "type": "bool"
           }
         ],
+        "key": null,
         "params": [
           {
             "bigInt": "42"
@@ -192,6 +195,7 @@
             "type": "timespan"
           }
         ],
+        "key": null,
         "params": [
           {
             "bigInt": "1704067200000"
@@ -243,6 +247,7 @@
             "type": "timespan"
           }
         ],
+        "key": null,
         "params": [
           "error",
           {
@@ -278,6 +283,7 @@
             "type": "dynamic"
           }
         ],
+        "key": null,
         "params": [
           "strict $.\"args\"[last-0]",
           "strict $.\"exit\".\"code é\"",
@@ -325,6 +331,7 @@
             "type": "dynamic"
           }
         ],
+        "key": null,
         "params": [
           "$.\"args\"",
           "$.\"args\"[last-0]",
@@ -381,6 +388,7 @@
             "type": "dynamic"
           }
         ],
+        "key": null,
         "params": [
           "$.\"exit\".\"code é\"",
           "$.\"exit\".\"code é\"",
@@ -491,6 +499,7 @@
             "type": "long"
           }
         ],
+        "key": null,
         "params": [
           {
             "bigInt": "42"
@@ -537,6 +546,7 @@
             "type": "long"
           }
         ],
+        "key": null,
         "params": [
           {
             "bigInt": "42"
@@ -736,6 +746,7 @@
             "type": "long"
           }
         ],
+        "key": null,
         "params": [],
         "sql": "SELECT c1 AS \"id\" FROM (SELECT t.\"tenant\" AS c0, t.\"id\" AS c1, CAST(t.\"name\" AS text) AS c2, CAST(t.\"ts\" AS timestamptz) AS c3, CAST(t.\"v\" AS double precision) AS c4, t.\"ok\" AS c5 FROM \"app\".\"events\" AS t) AS q0"
       }
@@ -804,6 +815,7 @@
             "type": "long"
           }
         ],
+        "key": null,
         "params": [
           {
             "bigInt": "1"
@@ -851,6 +863,7 @@
             "type": "long"
           }
         ],
+        "key": null,
         "params": [],
         "sql": "SELECT c1 AS \"id\" FROM (SELECT * FROM (SELECT t.\"tenant\" AS c0, t.\"id\" AS c1, CAST(t.\"name\" AS text) AS c2, CAST(t.\"ts\" AS timestamptz) AS c3, CAST(t.\"v\" AS double precision) AS c4, t.\"ok\" AS c5 FROM \"app\".\"events\" AS t) AS q0 WHERE (1 = 0)) AS q1"
       }
@@ -1589,7 +1602,7 @@
         ]
       },
       "response": {
-        "configError": "Table 'T': Column 'ts': The option 'zone' is unknown. Use 'unit', 'source', or 'paths'."
+        "configError": "Table 'T': Column 'ts': The option 'zone' is unknown. Use 'unit', 'storage', 'source', or 'paths'."
       }
     },
     {
@@ -1815,6 +1828,316 @@
       "response": {
         "configError": "Table 'T': Column 'a': Only a dynamic column can have known paths."
       }
+    },
+    {
+      "name": "a key is added to the result, even if the query drops it",
+      "request": {
+        "access": [
+          {
+            "hide": [
+              "live"
+            ],
+            "rows": {
+              "where": [
+                {
+                  "column": "live",
+                  "test": {
+                    "equals": {
+                      "bool": true
+                    }
+                  }
+                }
+              ]
+            },
+            "table": "Runs"
+          }
+        ],
+        "dialect": "postgres",
+        "maxRows": null,
+        "method": "compile",
+        "query": "Runs | where failed | project name, kaycue_key = 1"
+      },
+      "response": {
+        "columns": [
+          {
+            "name": "name",
+            "type": "string"
+          },
+          {
+            "name": "kaycue_key",
+            "type": "long"
+          }
+        ],
+        "key": {
+          "name": "kaycue_key2",
+          "type": "long"
+        },
+        "params": [
+          {
+            "bigInt": "1"
+          },
+          "true",
+          "true"
+        ],
+        "sql": "SELECT c1 AS \"name\", c5 AS \"kaycue_key\", c0 AS \"kaycue_key2\" FROM (SELECT q2.*, CAST($1 AS bigint) AS c5 FROM (SELECT * FROM (SELECT * FROM (SELECT t.\"id\" AS c0, CAST(t.\"name\" AS text) AS c1, CAST(t.\"failed\" AS text) AS c2, CAST(t.\"is_live\" AS text) AS c3 FROM \"app\".\"runs\" AS t) AS q0 WHERE (c3 = CAST($2 AS text))) AS q1 WHERE (c2 = CAST($3 AS text))) AS q2) AS q3"
+      }
+    },
+    {
+      "name": "a Boolean stored as text",
+      "request": {
+        "access": [
+          {
+            "hide": [
+              "live"
+            ],
+            "rows": {
+              "where": [
+                {
+                  "column": "live",
+                  "test": {
+                    "equals": {
+                      "bool": true
+                    }
+                  }
+                }
+              ]
+            },
+            "table": "Runs"
+          }
+        ],
+        "dialect": "sqlite",
+        "maxRows": null,
+        "method": "compile",
+        "query": "Runs | project id, failed"
+      },
+      "response": {
+        "columns": [
+          {
+            "name": "id",
+            "type": "long"
+          },
+          {
+            "name": "failed",
+            "type": "bool"
+          }
+        ],
+        "key": {
+          "name": "kaycue_key",
+          "type": "long"
+        },
+        "params": [
+          "true"
+        ],
+        "sql": "WITH kaycue_q0 AS (SELECT t.\"id\" AS c0, t.\"name\" COLLATE BINARY AS c1, t.\"failed\" COLLATE BINARY AS c2, t.\"is_live\" COLLATE BINARY AS c3 FROM \"app\".\"runs\" AS t), kaycue_q1 AS (SELECT * FROM kaycue_q0 AS q0 WHERE (c3 = CAST(? AS TEXT))), kaycue_q2 AS (SELECT q1.*, (CASE WHEN c2 = 'true' THEN 1 WHEN c2 = 'false' THEN 0 WHEN c2 IS NOT NULL THEN abs(-9223372036854775807 - 1) END) AS c4 FROM kaycue_q1 AS q1) SELECT c0 AS \"id\", c4 AS \"failed\", c0 AS \"kaycue_key\" FROM kaycue_q2 AS q2"
+      }
+    },
+    {
+      "name": "totals have no key",
+      "request": {
+        "access": [
+          {
+            "hide": [
+              "live"
+            ],
+            "rows": {
+              "where": [
+                {
+                  "column": "live",
+                  "test": {
+                    "equals": {
+                      "bool": true
+                    }
+                  }
+                }
+              ]
+            },
+            "table": "Runs"
+          }
+        ],
+        "dialect": "mysql",
+        "maxRows": null,
+        "method": "compile",
+        "query": "Runs | summarize count() by failed"
+      },
+      "response": {
+        "columns": [
+          {
+            "name": "failed",
+            "type": "bool"
+          },
+          {
+            "name": "count_",
+            "type": "long"
+          }
+        ],
+        "key": null,
+        "params": [
+          "true"
+        ],
+        "sql": "SELECT c4 AS `failed`, c5 AS `count_` FROM (SELECT c4, COUNT(*) AS c5 FROM (SELECT q1.*, (CASE WHEN c2 = 'true' THEN TRUE WHEN c2 = 'false' THEN FALSE WHEN c2 IS NOT NULL THEN (9223372036854775807 + (1 + LENGTH(c2))) END) AS c4 FROM (SELECT * FROM (SELECT t.`id` AS c0, CONVERT(t.`name` USING utf8mb4) COLLATE utf8mb4_0900_bin AS c1, CONVERT(t.`failed` USING utf8mb4) COLLATE utf8mb4_0900_bin AS c2, CONVERT(t.`is_live` USING utf8mb4) COLLATE utf8mb4_0900_bin AS c3 FROM `app`.`runs` AS t) AS q0 WHERE (c3 = CONVERT(? USING utf8mb4) COLLATE utf8mb4_0900_bin)) AS q1) AS q2 GROUP BY c4) AS q3"
+      }
+    },
+    {
+      "name": "a statement is not a table name",
+      "request": {
+        "access": [
+          {
+            "hide": [
+              "live"
+            ],
+            "rows": {
+              "where": [
+                {
+                  "column": "live",
+                  "test": {
+                    "equals": {
+                      "bool": true
+                    }
+                  }
+                }
+              ]
+            },
+            "table": "Runs"
+          }
+        ],
+        "dialect": "postgres",
+        "maxRows": null,
+        "method": "compile",
+        "query": "union Runs"
+      },
+      "response": {
+        "diagnostics": [
+          {
+            "code": "unsupported",
+            "message": "'union' statements are not supported. If this is the name of a table, write ['union'].",
+            "span": {
+              "end": 5,
+              "start": 0
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "rejects an unknown storage",
+      "request": {
+        "method": "setSchema",
+        "tables": [
+          {
+            "columns": [
+              [
+                "a",
+                "bool",
+                {
+                  "storage": "binary"
+                }
+              ]
+            ],
+            "name": "T",
+            "source": [
+              "T"
+            ]
+          }
+        ]
+      },
+      "response": {
+        "configError": "Table 'T': Column 'a': The storage must be 'text'."
+      }
+    },
+    {
+      "name": "rejects text storage for a string",
+      "request": {
+        "method": "setSchema",
+        "tables": [
+          {
+            "columns": [
+              [
+                "a",
+                "string",
+                {
+                  "storage": "text"
+                }
+              ]
+            ],
+            "name": "T",
+            "source": [
+              "T"
+            ]
+          }
+        ]
+      },
+      "response": {
+        "configError": "Table 'T': Column 'a': Only bool columns can be stored as the text 'true' or 'false'."
+      }
+    },
+    {
+      "name": "rejects a unit together with a storage",
+      "request": {
+        "method": "setSchema",
+        "tables": [
+          {
+            "columns": [
+              [
+                "a",
+                "datetime",
+                {
+                  "storage": "text",
+                  "unit": "seconds"
+                }
+              ]
+            ],
+            "name": "T",
+            "source": [
+              "T"
+            ]
+          }
+        ]
+      },
+      "response": {
+        "configError": "Table 'T': Column 'a': Use only one of the options 'unit' and 'storage'."
+      }
+    },
+    {
+      "name": "rejects a key that is not a column",
+      "request": {
+        "method": "setSchema",
+        "tables": [
+          {
+            "columns": [
+              [
+                "a",
+                "long"
+              ]
+            ],
+            "key": "b",
+            "name": "T",
+            "source": [
+              "T"
+            ]
+          }
+        ]
+      },
+      "response": {
+        "configError": "Table 'T': The key 'b' is not a column."
+      }
+    },
+    {
+      "name": "rejects a rule that hides the key",
+      "request": {
+        "access": [
+          {
+            "hide": [
+              "id"
+            ],
+            "rows": "all",
+            "table": "Runs"
+          }
+        ],
+        "method": "checkAccess"
+      },
+      "response": {
+        "configError": "The access policy hides 'id', which is the key of 'Runs'."
+      }
     }
   ],
   "tables": [
@@ -1944,6 +2267,39 @@
       "name": "Docs",
       "source": [
         "docs"
+      ]
+    },
+    {
+      "columns": [
+        [
+          "id",
+          "long"
+        ],
+        [
+          "name",
+          "string"
+        ],
+        [
+          "failed",
+          "bool",
+          {
+            "storage": "text"
+          }
+        ],
+        [
+          "live",
+          "bool",
+          {
+            "source": "is_live",
+            "storage": "text"
+          }
+        ]
+      ],
+      "key": "id",
+      "name": "Runs",
+      "source": [
+        "app",
+        "runs"
       ]
     }
   ]

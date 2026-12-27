@@ -47,8 +47,10 @@ impl fmt::Display for ScalarType {
     }
 }
 
-/// The unit of a datetime or timespan that the database stores as an integer.
+/// The unit of a datetime or timespan that the database stores as an integer. Later versions can add
+/// units.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum TimeUnit {
     /// Whole seconds.
     Seconds,
@@ -78,8 +80,9 @@ impl TimeUnit {
     }
 }
 
-/// How the database stores a column's values.
+/// How the database stores a column's values. Later versions can add forms.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum Storage {
     /// The database type that the crate documentation lists for the column's type.
     #[default]
@@ -87,6 +90,8 @@ pub enum Storage {
     /// An integer count of the unit. For a datetime, the count starts at 1970-01-01 UTC.
     /// Only `datetime` and `timespan` columns can have it, and `timespan` columns require it.
     Integer(TimeUnit),
+    /// The text `true` or `false`, in lower case. Only `bool` columns can have it.
+    Text,
 }
 
 /// A value that the application binds to a query, or supplies in a row filter.

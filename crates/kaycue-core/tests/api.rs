@@ -76,6 +76,82 @@ fn unsupported_kql_is_named() {
     assert_error("Events | where id in (id)", "unsupported", "id");
     assert_error("let x = 1; Events", "unsupported", "let");
     assert_error("Events | count; Events", "unsupported", "Events");
+    assert_error("union Events, Calls | take 1", "unsupported", "union");
+    assert_error("print x = 1", "unsupported", "print");
+    assert_error("search 'a'", "unsupported", "search");
+    assert_error("find where id == 1", "unsupported", "find");
+    assert_error("range x from 1 to 3 step 1", "unsupported", "range");
+}
+
+/// `union` and the others start a statement, so a table with such a name needs quotes.
+#[test]
+fn statements_are_not_table_names() {
+    let names = ["find", "print", "range", "search", "union"];
+    let schema = Schema::new(names.map(|n| Table::new(n).column("union", ScalarType::Long))).unwrap();
+    let policy = names.iter().fold(AccessPolicy::new(), |p, n| p.allow_all_rows(*n));
+    let translator = Translator::new(&schema, &policy).unwrap();
+    for name in names {
+        let quoted = format!("['{name}'] | where union > 1");
+        assert!(translator.check(&quoted).is_empty(), "{name}");
+        // Kusto also accepts `range` as a table name.
+        let plain = translator.check(&format!("{name} | where union > 1"));
+        assert_eq!(plain.is_empty(), name == "range", "{name}");
+        assert_eq!(translator.complete(name, name.len()).items[0].insert_text.starts_with("['"), name != "range");
+    }
+    assert!(translator.check("range").is_empty());
+}
+
+fn runs() -> Table {
+    Table::new("T")
+        .column("id", ScalarType::Long)
+        .add(Column::new("b", ScalarType::Bool).stored_as(Storage::Text))
+        .key("id")
+}
+
+#[test]
+fn keys_are_checked() {
+    let schema = |t: Table| Schema::new([t]).map_err(|e| e.to_string());
+    assert!(schema(runs().key("ID")).unwrap_err().contains("'ID'"));
+    assert!(schema(runs().column("j", ScalarType::Dynamic).key("j")).unwrap_err().contains("dynamic"));
+    let schema = schema(runs()).unwrap();
+    let hidden = AccessPolicy::new().allow_all_rows("T").hide_column("T", "id");
+    assert!(Translator::new(&schema, &hidden).unwrap_err().to_string().contains("key"));
+    assert!(Translator::new(&schema, &AccessPolicy::new().allow_all_rows("T").hide_column("T", "b")).is_ok());
+}
+
+#[test]
+fn the_key_survives_until_rows_become_totals() {
+    let (schema, policy) = (Schema::new([runs()]).unwrap(), AccessPolicy::new().allow_all_rows("T"));
+    let translator = Translator::new(&schema, &policy).unwrap();
+    let key = |query: &str| translator.compile(query, Dialect::Sqlite).unwrap().key.map(|k| (k.name, k.ty));
+    let named = |name: &str| Some((name.to_owned(), ScalarType::Long));
+    for query in ["T", "T | project b", "T | extend id = 'x' | project id", "T | top 2 by id | where b | take 1"] {
+        assert_eq!(key(query), named("kaycue_key"), "{query}");
+    }
+    assert_eq!(key("T | project KayCue_Key = 1, kaycue_key2 = 2"), named("kaycue_key3"));
+    for query in ["T | count", "T | distinct id", "T | distinct *", "T | summarize by id", "T | summarize max(id)"] {
+        assert_eq!(key(query), None, "{query}");
+    }
+    // The user cannot name the key, unless the query defines such a column.
+    assert!(!translator.check("T | where kaycue_key == 1").is_empty());
+    assert_eq!(with(|t| t.compile("Events", Dialect::MySql)).unwrap().key, None);
+}
+
+#[test]
+fn text_booleans_are_checked() {
+    let table = |ty| Schema::new([Table::new("T").add(Column::new("b", ty).stored_as(Storage::Text))]);
+    assert!(table(ScalarType::Bool).is_ok());
+    for ty in [ScalarType::String, ScalarType::Long, ScalarType::DateTime, ScalarType::Timespan, ScalarType::Dynamic] {
+        assert!(table(ty).unwrap_err().to_string().contains("Column 'b'"), "{ty}");
+    }
+    // A row filter compares the stored text, and takes only a Boolean.
+    let schema = Schema::new([runs()]).unwrap();
+    let filtered = |filter| AccessPolicy::new().allow_rows("T", filter);
+    assert!(Translator::new(&schema, &filtered(RowFilter::equals("b", "true"))).is_err());
+    assert!(Translator::new(&schema, &filtered(RowFilter::is_in("b", ["true"]))).is_err());
+    let policy = filtered(RowFilter::All(vec![RowFilter::equals("b", false), RowFilter::is_in("b", [true, false])]));
+    let out = Translator::new(&schema, &policy).unwrap().compile("T | project id", Dialect::Postgres).unwrap();
+    assert_eq!(out.params, ["false".into(), "true".into(), "false".into()] as [Value; 3]);
 }
 
 #[test]
@@ -98,7 +174,7 @@ fn hidden_data_looks_missing() {
     );
     assert!(!message("Secret").contains("Secrets"), "suggests a forbidden table");
     assert!(!message("Events | where tenan == 1").contains("tenant"), "suggests a hidden column");
-    assert_eq!(complete("^"), ["Calls", "Docs", "Events", "Renamed"]);
+    assert_eq!(complete("^"), ["Calls", "Docs", "Events", "Renamed", "Runs"]);
     assert!(!complete("Events | where ^").contains(&"tenant".to_owned()));
     assert_eq!(hover("Sec^rets"), None);
     assert_eq!(hover("Events | where ten^ant == 1"), None);

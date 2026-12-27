@@ -7,7 +7,7 @@ use crate::ast::{self, BinaryOp, Literal, NamedExpr, OpKind, TextOp};
 use crate::catalog;
 use crate::diagnostic::{Diagnostic, DiagnosticCode, Span};
 use crate::plan::*;
-use crate::schema::{check_column_name, AccessPolicy, ConfigError, KnownPath, RowFilter, Schema, Table};
+use crate::schema::{check_column_name, AccessPolicy, Column, ConfigError, KnownPath, RowFilter, Schema, Table};
 use crate::types::{ScalarType, Storage, TimeUnit, Value};
 
 /// MySQL allows about 60 nested subqueries, and each step needs one.
@@ -73,6 +73,9 @@ pub(crate) fn check_policy(schema: &Schema, policy: &AccessPolicy) -> Result<(),
                 return Err(ConfigError(format!("The access policy hides an unknown column '{column}' in '{name}'.")));
             }
         }
+        if let Some(key) = schema.tables[name].key.as_ref().filter(|key| columns.contains(*key)) {
+            return Err(ConfigError(format!("The access policy hides '{key}', which is the key of '{name}'.")));
+        }
         if columns.len() == schema.tables[name].columns.len() {
             return Err(ConfigError(format!("The access policy hides every column of '{name}'.")));
         }
@@ -89,6 +92,7 @@ pub(crate) fn check_policy(schema: &Schema, policy: &AccessPolicy) -> Result<(),
 }
 
 /// Scan columns are numbered in schema order, so a column's id is its position in the table.
+/// The filter runs before any stored value is converted.
 fn policy_filter(filter: &RowFilter, table: &Table) -> Result<Expr, ConfigError> {
     let column = |name: &String| {
         let position = table.columns.iter().position(|c| c.name == *name);
@@ -100,10 +104,12 @@ fn policy_filter(filter: &RowFilter, table: &Table) -> Result<Expr, ConfigError>
                 table.name
             )));
         }
-        Ok(Box::new(Expr::new(ExprKind::Column(id), table.columns[id].ty)))
+        Ok((Box::new(Expr::new(ExprKind::Column(id), scan_type(&table.columns[id]))), &table.columns[id]))
     };
-    let literal = |value: &Value, ty: ScalarType, name: &str| {
+    let literal = |value: &Value, column: &Column| {
+        let (ty, name) = (column.ty, &column.name);
         let literal = match (value, ty) {
+            (Value::Bool(v), ScalarType::Bool) if column.storage == Storage::Text => stored_bool(*v),
             (Value::Bool(v), ScalarType::Bool) => Literal::Bool(*v),
             (Value::Long(v), ScalarType::Long) => Literal::Long(*v),
             (Value::Real(v), ScalarType::Real) if v.is_finite() => Literal::Real(*v),
@@ -119,13 +125,13 @@ fn policy_filter(filter: &RowFilter, table: &Table) -> Result<Expr, ConfigError>
     };
     let kind = match filter {
         RowFilter::Equals(name, value) => {
-            let left = column(name)?;
-            let right = Box::new(literal(value, left.ty, name)?);
+            let (left, column) = column(name)?;
+            let right = Box::new(literal(value, column)?);
             ExprKind::Equal { left, right, negated: false }
         }
         RowFilter::In(name, values) => {
-            let item = column(name)?;
-            let list = values.iter().map(|v| literal(v, item.ty, name)).collect::<Result<Vec<_>, _>>()?;
+            let (item, column) = column(name)?;
+            let list = values.iter().map(|v| literal(v, column)).collect::<Result<Vec<_>, _>>()?;
             if list.is_empty() {
                 ExprKind::Or(Vec::new())
             } else {
@@ -137,6 +143,20 @@ fn policy_filter(filter: &RowFilter, table: &Table) -> Result<Expr, ConfigError>
         }
     };
     Ok(Expr::new(kind, ScalarType::Bool))
+}
+
+/// The type that the scan reads, before any conversion.
+fn scan_type(column: &Column) -> ScalarType {
+    match column.storage {
+        Storage::Native => column.ty,
+        Storage::Integer(_) => ScalarType::Long,
+        Storage::Text => ScalarType::String,
+    }
+}
+
+/// The text of a Boolean in a column that has [`Storage::Text`].
+fn stored_bool(value: bool) -> Literal {
+    Literal::String(if value { "true" } else { "false" }.into())
 }
 
 /// `max_rows` is the application's limit on the result, applied after the whole query.
@@ -152,6 +172,7 @@ pub(crate) fn bind(
         column_costs: Vec::new(),
         overflowing: BTreeSet::new(),
         stored: BTreeMap::new(),
+        key: None,
         steps: Vec::new(),
         total_cost: 0,
         op_span: Span::default(),
@@ -165,8 +186,7 @@ pub(crate) fn bind(
             source.clone_from(&table.source);
             let hidden = policy.hidden.get(&table.name);
             for (id, column) in table.columns.iter().enumerate() {
-                let scan_type = if column.storage == Storage::Native { column.ty } else { ScalarType::Long };
-                scan.push(ScanColumn { id, source: column.source.clone(), ty: scan_type });
+                scan.push(ScanColumn { id, source: column.source.clone(), ty: scan_type(column) });
                 binder.column_costs.push(1);
             }
             binder.scope.uncertain = false;
@@ -181,10 +201,18 @@ pub(crate) fn bind(
                     continue;
                 }
                 let mut id = raw;
-                if let Storage::Integer(unit) = column.storage {
-                    let value = Box::new(Expr::new(ExprKind::Column(raw), ScalarType::Long));
-                    id = binder.column_for(Expr::new(ExprKind::FromUnits { value, unit }, column.ty), &mut converted);
-                    binder.stored.insert(id, (raw, unit));
+                let value = Box::new(Expr::new(ExprKind::Column(raw), scan_type(column)));
+                let conversion = match column.storage {
+                    Storage::Native => None,
+                    Storage::Integer(unit) => Some(ExprKind::FromUnits { value, unit }),
+                    Storage::Text => Some(ExprKind::FromText(value)),
+                };
+                if let Some(kind) = conversion {
+                    id = binder.column_for(Expr::new(kind, column.ty), &mut converted);
+                    binder.stored.insert(id, (raw, column.storage));
+                }
+                if table.key.as_ref() == Some(&column.name) {
+                    binder.key = Some((id, column.ty));
                 }
                 binder.scope.columns.push(ScopeColumn {
                     name: column.name.clone(),
@@ -231,10 +259,23 @@ pub(crate) fn bind(
     }
     let output =
         binder.scope.columns.iter().map(|c| OutputColumn { name: c.name.clone(), id: c.id, ty: c.ty }).collect();
-    let mut plan = Plan { source, scan, steps: binder.steps, output };
+    let key = binder.key.map(|(id, ty)| OutputColumn { name: key_name(&binder.scope), id, ty });
+    let mut plan = Plan { source, scan, steps: binder.steps, output, key };
     plan.remove_unused_conversions();
     let complete = binder.diagnostics.is_empty() && !binder.scope.uncertain;
     Ok(Bound { plan: complete.then_some(plan), diagnostics: binder.diagnostics, scopes })
+}
+
+/// A name for the key that no visible column has. Some drivers return a row as a map from names to
+/// values, and some ignore the case of names.
+fn key_name(scope: &Scope) -> String {
+    let mut name = String::from("kaycue_key");
+    let mut number = 1;
+    while scope.columns.iter().any(|c| c.name.eq_ignore_ascii_case(&name)) {
+        number += 1;
+        name = format!("kaycue_key{number}");
+    }
+    name
 }
 
 struct Binder {
@@ -244,9 +285,11 @@ struct Binder {
     column_costs: Vec<u64>,
     /// Columns whose [`Expr::may_overflow`] is true.
     overflowing: BTreeSet<ColumnId>,
-    /// For each datetime or timespan that was converted from a stored integer, the column that
-    /// still holds the integer, and its unit. Empty after an aggregation, which drops that column.
-    stored: BTreeMap<ColumnId, (ColumnId, TimeUnit)>,
+    /// For each column that was converted from a stored integer or text, the column that still holds
+    /// the stored value, and its form. Empty after an aggregation, which drops that column.
+    stored: BTreeMap<ColumnId, (ColumnId, Storage)>,
+    /// The table's key, until an aggregation drops it.
+    key: Option<(ColumnId, ScalarType)>,
     steps: Vec<Step>,
     total_cost: u64,
     /// The operator that is being bound.
@@ -482,7 +525,7 @@ impl Binder {
             OpKind::Summarize { aggregates, by } => self.summarize(aggregates, by)?,
             OpKind::Count => {
                 let id = self.new_column(1);
-                self.steps.push(Step::Aggregate { keys: Vec::new(), aggregates: vec![(id, Aggregate::Count)] });
+                self.aggregate(Vec::new(), vec![(id, Aggregate::Count)]);
                 self.scope.columns =
                     vec![ScopeColumn { name: "Count".into(), ty: ScalarType::Long, id, paths: Arc::from([]) }];
             }
@@ -528,16 +571,38 @@ impl Binder {
             self.overflowing.remove(key);
         }
         self.stored.clear();
+        self.key = None;
         self.steps.push(Step::Aggregate { keys, aggregates });
     }
 
     fn condition(&mut self, expr: &ast::Expr) -> Bind<Expr> {
-        let bound = self.checked(expr)?;
+        let bound = self.expr(expr)?;
         self.reject_dynamic(&bound, expr.span, "tobool")?;
         if bound.ty != ScalarType::Bool {
             return self.mismatch(expr.span, format!("Expected a condition, but this is a {}.", bound.ty));
         }
+        let bound = self.stored_condition(bound);
+        self.charge(expr.span, &bound)?;
         Ok(bound)
+    }
+
+    /// Tests the stored text of a Boolean, so that the database can use an index. This gives false
+    /// where the condition gives null, so it is only for places where the two mean the same.
+    fn stored_condition(&self, expr: Expr) -> Expr {
+        let test = |raw, value| {
+            let right = boxed(Expr::literal(stored_bool(value)));
+            Expr::new(ExprKind::Equal { left: boxed(raw), right, negated: false }, ScalarType::Bool)
+        };
+        if let Some(raw) = self.stored_text(&expr) {
+            return test(raw, true);
+        }
+        let each = |items: Vec<Expr>| items.into_iter().map(|e| self.stored_condition(e)).collect();
+        match expr.kind {
+            ExprKind::And(items) => Expr::new(ExprKind::And(each(items)), ScalarType::Bool),
+            ExprKind::Or(items) => Expr::new(ExprKind::Or(each(items)), ScalarType::Bool),
+            ExprKind::Not(ref inner) => self.stored_text(inner).map_or(expr, |raw| test(raw, false)),
+            _ => expr,
+        }
     }
 
     /// Binds a whole expression and counts it toward the size limit.
@@ -551,8 +616,16 @@ impl Binder {
     /// that holds the integer, and its unit.
     fn stored_side(&self, expr: &Expr) -> Option<(Expr, TimeUnit)> {
         let ExprKind::Column(id) = expr.kind else { return None };
-        let (raw, unit) = *self.stored.get(&id)?;
+        let (raw, Storage::Integer(unit)) = *self.stored.get(&id)? else { return None };
         Some((Expr::new(ExprKind::Column(raw), ScalarType::Long), unit))
+    }
+
+    /// If the expression is a Boolean that was converted from a stored text, returns the column that
+    /// holds the text.
+    fn stored_text(&self, expr: &Expr) -> Option<Expr> {
+        let ExprKind::Column(id) = expr.kind else { return None };
+        let (raw, Storage::Text) = *self.stored.get(&id)? else { return None };
+        Some(Expr::new(ExprKind::Column(raw), ScalarType::String))
     }
 
     /// Compares the stored integer with a constant, so that the database can use an index.
@@ -573,9 +646,14 @@ impl Binder {
         Some(ExprKind::Compare { op, left: boxed(raw), right: boxed(limit) })
     }
 
-    /// Like [`Self::stored_compare`], for equality with a literal that is a whole number of units.
+    /// Like [`Self::stored_compare`], for equality with a Boolean, or with a literal that is a whole
+    /// number of units.
     fn stored_equal(&self, left: &Expr, right: &Expr, negated: bool) -> Option<ExprKind> {
         let (column, literal) = if left.is_literal() { (right, left) } else { (left, right) };
+        if let (Some(raw), ExprKind::Literal(Literal::Bool(value))) = (self.stored_text(column), &literal.kind) {
+            let value = Expr::literal(stored_bool(*value));
+            return Some(ExprKind::Equal { left: boxed(raw), right: boxed(value), negated });
+        }
         let (raw, unit) = self.stored_side(column)?;
         match literal.kind {
             ExprKind::Literal(Literal::DateTime(v) | Literal::Timespan(v)) if v % unit.micros() == 0 => {
@@ -589,8 +667,9 @@ impl Binder {
     fn sort_key(&mut self, key: &ast::SortKey) -> Bind<SortKey> {
         let expr = self.checked(&key.expr)?;
         self.reject_dynamic(&expr, key.expr.span, "tostring")?;
-        // The stored integers have the same order, and the database can use an index for them.
-        let expr = self.stored_side(&expr).map_or(expr, |(raw, _)| raw);
+        // The stored values have the same order, and the database can use an index for them.
+        let raw = self.stored_side(&expr).map(|(raw, _)| raw).or_else(|| self.stored_text(&expr));
+        let expr = raw.unwrap_or(expr);
         if expr.is_literal() {
             return self.fail(
                 key.expr.span,

@@ -5,13 +5,15 @@
 
 use std::time::UNIX_EPOCH;
 
-use kaycue::{CompiledQuery, Dialect, ScalarType, Value};
+use kaycue::{CompiledQuery, Dialect, ResultColumn, ScalarType, Value};
 use mysql::prelude::Queryable;
 
 pub const TABLE: &str = "kaycue_test_events";
 
 /// Datetimes and timespans stored as integers. One column has only 32 bits.
 pub const CALLS: &str = "kaycue_test_calls";
+/// Booleans stored as text, in a column that ignores case where the database can do that.
+pub const RUNS: &str = "kaycue_test_runs";
 /// JSON values whose text is the same on every database.
 pub const DOCS: &str = "kaycue_test_docs";
 
@@ -83,6 +85,14 @@ pub fn connect() -> Databases {
     let mut db = Databases { postgres, mysql, sqlite };
     db.execute(&format!("CREATE TEMPORARY TABLE {CALLS} {CALLS_COLUMNS}"));
     db.execute(&format!("INSERT INTO {CALLS} VALUES {CALLS_ROWS}"));
+    let runs = |ty: &str| format!("CREATE TEMPORARY TABLE {RUNS} (id int, name varchar(9), failed {ty}, is_live {ty})");
+    db.postgres.batch_execute(&runs("varchar(9)")).unwrap();
+    db.mysql.query_drop(runs("varchar(9) CHARACTER SET latin1")).unwrap();
+    db.sqlite.execute_batch(&runs("TEXT COLLATE NOCASE")).unwrap();
+    db.execute(&format!(
+        "INSERT INTO {RUNS} VALUES (1, 'a', 'true', 'true'), (2, 'b', 'false', 'true'), (3, 'c', NULL, 'true'),
+         (4, 'd', 'true', 'false'), (5, 'e', 'false', NULL)"
+    ));
     db.execute(&format!("CREATE TEMPORARY TABLE {DOCS} (id int, input json)"));
     db.execute(&format!(
         r#"INSERT INTO {DOCS} VALUES (1, '"text"'), (2, '5'), (3, NULL), (4, 'null'), (5, '[1]'), (6, '{{}}'), (7, '""')"#
@@ -92,6 +102,11 @@ pub fn connect() -> Databases {
 
 pub fn show_real(v: f64) -> String {
     format!("{v}")
+}
+
+/// The columns that the database returns, with the key at the end.
+fn returned(q: &CompiledQuery) -> Vec<&ResultColumn> {
+    q.columns.iter().chain(&q.key).collect()
 }
 
 impl Databases {
@@ -107,6 +122,7 @@ impl Databases {
     }
 
     pub fn postgres(&mut self, q: &CompiledQuery) -> Result<Vec<String>, String> {
+        let columns = returned(q);
         let params: Vec<&(dyn postgres::types::ToSql + Sync)> = q
             .params
             .iter()
@@ -119,8 +135,8 @@ impl Databases {
             .collect();
         let rows = self.postgres.query(&q.sql, &params).map_err(|e| format!("{e:?}"))?;
         let cell = |row: &postgres::Row, i: usize| -> Option<String> {
-            assert_eq!(row.columns()[i].name(), q.columns[i].name);
-            match q.columns[i].ty {
+            assert_eq!(row.columns()[i].name(), columns[i].name);
+            match columns[i].ty {
                 ScalarType::Bool => row.get::<_, Option<bool>>(i).map(|v| v.to_string()),
                 ScalarType::Real => row.get::<_, Option<f64>>(i).map(show_real),
                 ScalarType::String => row.get::<_, Option<String>>(i).map(|v| format!("'{v}'")),
@@ -139,12 +155,13 @@ impl Databases {
         };
         Ok(rows
             .iter()
-            .map(|r| (0..q.columns.len()).map(|i| cell(r, i).unwrap_or("null".into())).collect::<Vec<_>>().join(" "))
+            .map(|r| (0..columns.len()).map(|i| cell(r, i).unwrap_or("null".into())).collect::<Vec<_>>().join(" "))
             .collect())
     }
 
     pub fn sqlite(&mut self, q: &CompiledQuery) -> Result<Vec<String>, String> {
         use rusqlite::types::Value as Sql;
+        let columns = returned(q);
         let params = q.params.iter().map(|p| match p {
             Value::Bool(_) => panic!("many SQLite drivers cannot bind a Boolean"),
             Value::Long(v) => Sql::Integer(*v),
@@ -153,9 +170,9 @@ impl Databases {
         });
         let mut statement = self.sqlite.prepare(&q.sql).map_err(|e| e.to_string())?;
         let names: Vec<_> = statement.column_names().into_iter().map(str::to_owned).collect();
-        assert_eq!(names, q.columns.iter().map(|c| c.name.clone()).collect::<Vec<_>>());
+        assert_eq!(names, columns.iter().map(|c| c.name.clone()).collect::<Vec<_>>());
         let rows = statement.query_map(rusqlite::params_from_iter(params), |row| {
-            let cells = q.columns.iter().enumerate().map(|(i, column)| {
+            let cells = columns.iter().enumerate().map(|(i, column)| {
                 Ok(match (row.get(i)?, column.ty) {
                     (Sql::Null, _) => "null".to_owned(),
                     (Sql::Integer(v), ScalarType::Bool) => (v != 0).to_string(),
@@ -173,6 +190,7 @@ impl Databases {
     }
 
     pub fn mysql(&mut self, q: &CompiledQuery) -> Result<Vec<String>, String> {
+        let columns = returned(q);
         let params: Vec<mysql::Value> = q
             .params
             .iter()
@@ -186,8 +204,8 @@ impl Databases {
         let rows: Vec<mysql::Row> =
             self.mysql.exec(&q.sql, mysql::Params::Positional(params)).map_err(|e| e.to_string())?;
         let cell = |row: &mysql::Row, i: usize| -> String {
-            assert_eq!(row.columns_ref()[i].name_str(), q.columns[i].name);
-            match (&row[i], q.columns[i].ty) {
+            assert_eq!(row.columns_ref()[i].name_str(), columns[i].name);
+            match (&row[i], columns[i].ty) {
                 (mysql::Value::NULL, _) => "null".into(),
                 (mysql::Value::Int(v), ScalarType::Bool) => (*v != 0).to_string(),
                 (mysql::Value::Int(v), ScalarType::Long | ScalarType::Timespan) => v.to_string(),
@@ -202,7 +220,7 @@ impl Databases {
                 (value, ty) => panic!("unexpected {value:?} for {ty}"),
             }
         };
-        Ok(rows.iter().map(|r| (0..q.columns.len()).map(|i| cell(r, i)).collect::<Vec<_>>().join(" ")).collect())
+        Ok(rows.iter().map(|r| (0..columns.len()).map(|i| cell(r, i)).collect::<Vec<_>>().join(" ")).collect())
     }
 }
 

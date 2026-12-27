@@ -14,6 +14,7 @@ const tables = {
   Events: { id: "Long", name: "String", ts: "DateTime", v: "Real", ok: "Bool" },
   Calls: { id: "Long", ts: "DateTime", started: "DateTime", d: "TimeSpan", us: "TimeSpan" },
   Docs: { id: "Long", input: "Dynamic" },
+  Runs: { id: "Long", name: "String", failed: "Bool", live: "Bool" },
   Renamed: { id: "Long", count: "Long", duration: "TimeSpan" },
 };
 const symbols = Object.entries(tables).map(([table, columns]) => {

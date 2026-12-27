@@ -576,6 +576,130 @@ fn stored_comparisons_at_boundaries() {
     ]);
 }
 
+fn runs_table() -> Table {
+    Table::new("Runs")
+        .source([RUNS])
+        .column("id", ScalarType::Long)
+        .column("name", ScalarType::String)
+        .add(Column::new("failed", ScalarType::Bool).stored_as(Storage::Text))
+        .add(Column::new("live", ScalarType::Bool).stored_as(Storage::Text).source("is_live"))
+}
+
+#[test]
+fn booleans_stored_as_text() {
+    let schema = Schema::new([runs_table()]).unwrap();
+    let conditions = [
+        ("failed", "1 4"),
+        ("not(failed)", "2 5"),
+        ("failed == true", "1 4"),
+        ("failed == false", "2 5"),
+        ("false == failed", "2 5"),
+        ("failed != true", "2 3 5"),
+        ("failed != false", "1 3 4"),
+        ("not(failed == true)", "2 3 5"),
+        ("not(not(failed))", "1 4"),
+        ("failed and live", "1"),
+        ("failed or live", "1 2 3 4"),
+        ("not(failed and live)", "2 4 5"),
+        ("not(failed or live)", ""),
+        ("failed == live", "1"),
+        ("failed != live", "2 3 4 5"),
+        ("failed in (true)", "1 4"),
+        ("isnull(failed)", "3"),
+        ("isnotnull(live)", "1 2 3 4"),
+        ("iff(failed, live, true)", "1 2 3 5"),
+        ("coalesce(failed, true)", "1 3 4"),
+    ];
+    // The second form reads the converted Boolean.
+    let cases = conditions.iter().flat_map(|(c, ids)| {
+        let ids = ids.replace(' ', "; ");
+        let converted = c.replace("failed", "(failed or false)");
+        [c.to_string(), converted].map(|c| (format!("Runs | where {c} | project id | sort by id asc"), ids.clone()))
+    });
+    let mut cases: Vec<_> = cases.collect();
+    for (query, rows) in [
+        ("Runs | sort by id asc | project failed, live", "true true; false true; null true; true false; false null"),
+        ("Runs | sort by failed asc, id asc | project id", "3; 2; 5; 1; 4"),
+        ("Runs | sort by failed, id | project id", "4; 1; 5; 2; 3"),
+        ("Runs | summarize count(), countif(live) by failed | sort by failed", "true 2 1; false 2 1; null 1 1"),
+        ("Runs | distinct failed | where failed", "true"),
+        ("Runs | summarize dcount(failed)", "2"),
+    ] {
+        cases.push((query.into(), rows.into()));
+    }
+    let cases: Vec<_> = cases.iter().map(|(q, e)| (q.as_str(), e.as_str())).collect();
+    expect_on(&schema, &AccessPolicy::new().allow_all_rows("Runs"), &cases);
+    let ids = "Runs | project id | sort by id asc";
+    for (filter, rows) in [
+        (RowFilter::equals("live", true), "1; 2; 3"),
+        (RowFilter::equals("live", false), "4"),
+        (RowFilter::is_in("failed", [true, false]), "1; 2; 4; 5"),
+        (RowFilter::is_in("failed", Vec::<bool>::new()), ""),
+    ] {
+        let policy = AccessPolicy::new().allow_rows("Runs", filter).hide_column("Runs", "live");
+        expect_on(&schema, &policy, &[(ids, rows)]);
+    }
+}
+
+#[test]
+fn other_text_in_a_boolean_fails() {
+    let (schema, policy) = (Schema::new([runs_table()]).unwrap(), AccessPolicy::new().allow_all_rows("Runs"));
+    let translator = Translator::new(&schema, &policy).unwrap();
+    let mut db = connect();
+    for text in ["TRUE", "False", "", "1", "0", "t", "yes", "true ", " true", "true\n", "null"] {
+        db.execute(&format!("DELETE FROM {RUNS}"));
+        db.execute(&format!("INSERT INTO {RUNS} VALUES (1, 'a', 'true', 'true')"));
+        db.execute(&format!("INSERT INTO {RUNS} VALUES (2, 'b', '{text}', 'true')"));
+        for (query, valid) in [
+            ("Runs | project failed", false),
+            ("Runs | where failed == live", false),
+            ("Runs | summarize count() by failed", false),
+            ("Runs | where isnull(failed)", false),
+            // These do not convert the text, which is neither true nor false.
+            ("Runs | project id", true),
+            ("Runs | where failed or not(failed) | project id", true),
+        ] {
+            let compile = |d| translator.compile(query, d).unwrap();
+            let results = [
+                ("postgres", db.postgres(&compile(Dialect::Postgres))),
+                ("mysql", db.mysql(&compile(Dialect::MySql))),
+                ("sqlite", db.sqlite(&compile(Dialect::Sqlite))),
+            ];
+            for (name, result) in results {
+                assert_eq!(result.is_ok(), valid, "{name}: {text:?}: {query}: {result:?}");
+                if query.contains("not(") {
+                    assert_eq!(result.unwrap(), ["1"], "{name}: {text:?}: {query}");
+                }
+            }
+        }
+    }
+}
+
+/// The last value of each row is the key.
+#[test]
+fn keys_identify_rows() {
+    let policy = AccessPolicy::new().allow_rows("Runs", RowFilter::equals("live", true));
+    expect_on(
+        &Schema::new([runs_table().key("id")]).unwrap(),
+        &policy,
+        &[
+            ("Runs | sort by name | project name", "'c' 3; 'b' 2; 'a' 1"),
+            ("Runs | extend id = strlen(name) + 10 | sort by name asc | project id", "11 1; 11 2; 11 3"),
+            ("Runs | project kaycue_key = name | sort by kaycue_key asc | take 2", "'a' 1; 'b' 2"),
+            ("Runs | top 1 by name | project x = id * 2, y = id * 3", "6 9 3"),
+            ("Runs | project id | where id == 2", "2 2"),
+            ("Runs | count", "3"),
+            ("Runs | distinct id | sort by id", "3; 2; 1"),
+        ],
+    );
+    // The key can also be a column that is stored in another form.
+    expect_on(
+        &Schema::new([calls_table("C").key("ts")]).unwrap(),
+        &AccessPolicy::new().allow_all_rows("C"),
+        &[("C | where id < 3 | sort by id asc | project id", "1 1704067200000000us; 2 1704067200001000us")],
+    );
+}
+
 /// Every query in the core's exact-output test must also run.
 #[test]
 fn golden_queries_run() {
@@ -597,12 +721,13 @@ fn golden_queries_run() {
                 .stored_as(Storage::Integer(TimeUnit::Milliseconds)),
         );
     let docs = Table::new("Docs").source([DOCS]).column("id", ScalarType::Long).column("input", ScalarType::Dynamic);
-    let schema = Schema::new([events, calls_table("Calls"), renamed, docs]).unwrap();
+    let schema = Schema::new([events, calls_table("Calls"), renamed, docs, runs_table().key("id")]).unwrap();
     let policy = AccessPolicy::new()
         .allow_rows("Events", RowFilter::equals("tenant", 1))
         .hide_column("Events", "tenant")
         .allow_all_rows("Calls")
         .allow_all_rows("Renamed")
+        .allow_rows("Runs", RowFilter::equals("live", true))
         .allow_all_rows("Docs");
     let translator = Translator::new(&schema, &policy).unwrap().max_rows(1000);
     let mut db = connect();
@@ -692,6 +817,23 @@ fn sqlite_plan(db: &rusqlite::Connection, compiled: &CompiledQuery) -> String {
         plan.push('\n');
     }
     plan
+}
+
+#[test]
+fn sqlite_uses_index_on_boolean_stored_as_text() {
+    let schema = Schema::new([runs_table().key("id")]).unwrap();
+    let policy = AccessPolicy::new().allow_all_rows("Runs");
+    let translator = Translator::new(&schema, &policy).unwrap();
+    let db = rusqlite::Connection::open_in_memory().unwrap();
+    db.execute_batch(&format!(
+        "CREATE TABLE {RUNS} (id INTEGER, name TEXT, failed TEXT, is_live TEXT); CREATE INDEX r_failed ON {RUNS} (failed)"
+    ))
+    .unwrap();
+    for condition in ["failed", "not(failed)", "failed == true", "false == failed", "live and failed"] {
+        let query = format!("Runs | where {condition} | project name, failed | take 5");
+        let plan = sqlite_plan(&db, &translator.compile(&query, Dialect::Sqlite).unwrap());
+        assert!(plan.contains("USING INDEX r_failed (failed=?)"), "{query}\n{plan}");
+    }
 }
 
 #[test]

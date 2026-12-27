@@ -255,6 +255,20 @@ fn is_reserved(name: &str) -> bool {
     ) || is_comparison_word(name)
 }
 
+/// Words that start a statement in KQL. A table with such a name needs `['name']`, as in Kusto.
+pub(crate) fn is_statement(word: &str) -> bool {
+    matches!(word, "find" | "print" | "search" | "union")
+}
+
+/// Writes the name of a table the way it must appear at the start of a query.
+pub(crate) fn quote_table(name: &str) -> String {
+    if is_statement(name) {
+        in_brackets(name)
+    } else {
+        quote_name(name)
+    }
+}
+
 /// Writes a name the way it must appear in a query.
 pub(crate) fn quote_name(name: &str) -> String {
     if is_plain(name) && !is_reserved(name) {

@@ -78,7 +78,7 @@ impl Column {
     }
 
     /// Declares how the database stores the values, such as a datetime as an integer number of
-    /// milliseconds since 1970-01-01 UTC.
+    /// milliseconds since 1970-01-01 UTC, or a Boolean as the text `true` or `false`.
     pub fn stored_as(mut self, storage: Storage) -> Self {
         self.storage = storage;
         self
@@ -123,13 +123,14 @@ pub struct Table {
     pub(crate) name: String,
     pub(crate) source: Vec<String>,
     pub(crate) columns: Vec<Column>,
+    pub(crate) key: Option<String>,
 }
 
 impl Table {
     /// Creates a table whose name in the database is also `name`.
     pub fn new(name: impl Into<String>) -> Self {
         let name = name.into();
-        Table { source: vec![name.clone()], name, columns: Vec::new() }
+        Table { source: vec![name.clone()], name, columns: Vec::new(), key: None }
     }
 
     /// Sets the table's name in the database, one part at a time: `["public", "events"]`.
@@ -149,6 +150,17 @@ impl Table {
     #[allow(clippy::should_implement_trait)]
     pub fn add(mut self, column: Column) -> Self {
         self.columns.push(column);
+        self
+    }
+
+    /// Names the column that identifies a row, such as `id`. Then every result whose rows still are
+    /// rows of the table has the value of this column, even if the query drops or replaces the column.
+    /// See [`CompiledQuery::key`](crate::CompiledQuery::key).
+    ///
+    /// The application can read the key of every row that a user can read. Therefore, an
+    /// [`AccessPolicy`] that hides this column is a configuration error.
+    pub fn key(mut self, column: impl Into<String>) -> Self {
+        self.key = Some(column.into());
         self
     }
 
@@ -176,10 +188,17 @@ impl Table {
                          milliseconds, or microseconds."
                     ));
                 }
-                (ScalarType::DateTime | ScalarType::Timespan, _) | (_, Storage::Native) => {}
+                (_, Storage::Native)
+                | (ScalarType::DateTime | ScalarType::Timespan, Storage::Integer(_))
+                | (ScalarType::Bool, Storage::Text) => {}
                 (_, Storage::Integer(_)) => {
                     return fail(format!(
                         "Column '{name}': Only datetime and timespan columns can be stored as a number of units."
+                    ));
+                }
+                (_, Storage::Text) => {
+                    return fail(format!(
+                        "Column '{name}': Only bool columns can be stored as the text 'true' or 'false'."
                     ));
                 }
             }
@@ -192,6 +211,15 @@ impl Table {
             // Otherwise, hiding one of the columns would leave the same data visible in the other.
             if !sources.insert(source) {
                 return fail(format!("Column '{name}': Another column already has the source '{source}'."));
+            }
+        }
+        if let Some(key) = &self.key {
+            match self.columns.iter().find(|c| c.name == *key) {
+                None => return fail(format!("The key '{key}' is not a column.")),
+                Some(column) if column.ty == ScalarType::Dynamic => {
+                    return fail(format!("The key '{key}' cannot be a dynamic column."));
+                }
+                Some(_) => {}
             }
         }
         Ok(())
@@ -224,8 +252,10 @@ impl Schema {
     }
 }
 
-/// A condition that every row must meet before a user's query can see it.
+/// A condition that every row must meet before a user's query can see it. Later versions can add
+/// conditions.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub enum RowFilter {
     /// The column equals the value. String comparison is case-sensitive.
     Equals(String, Value),

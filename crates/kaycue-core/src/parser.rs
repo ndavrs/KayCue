@@ -111,6 +111,16 @@ impl Parser {
             let _ = self.fail::<()>(self.here(), DiagnosticCode::Unsupported, "'let' statements are not supported.");
             return Query { table, ops: Vec::new() };
         }
+        // `range` starts a statement only before a name, because Kusto also accepts it as a table name.
+        let is_range = self.at_keyword("range")
+            && self.tokens.get(self.pos + 1).is_some_and(|t| matches!(t.tok, Tok::Ident { .. }));
+        let first = self.peek().and_then(Token::keyword).map(str::to_owned);
+        if let Some(word) = first.filter(|word| is_range || catalog::is_statement(word)) {
+            let message =
+                format!("'{word}' statements are not supported. If this is the name of a table, write ['{word}'].");
+            let _ = self.fail::<()>(self.here(), DiagnosticCode::Unsupported, message);
+            return Query { table, ops: Vec::new() };
+        }
         if let Ok(name) = self.ident("a table name") {
             table = Some(name);
             if self.peek().is_some() && !self.at("|") && !self.at(";") {

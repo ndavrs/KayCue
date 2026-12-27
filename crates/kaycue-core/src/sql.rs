@@ -179,6 +179,7 @@ impl Writer {
         let list: Vec<_> = plan
             .output
             .iter()
+            .chain(&plan.key)
             .map(|c| {
                 let mut value = self.checked_column(c.id);
                 if self.dialect == Dialect::Sqlite && c.ty == ScalarType::DateTime {
@@ -534,6 +535,7 @@ impl Writer {
                 format!("CAST({} AS {})", self.value(inner), if postgres { "double precision" } else { "DOUBLE" })
             }
             ExprKind::FromUnits { value, unit } => self.stored_time(value, *unit, e.ty),
+            ExprKind::FromText(value) => self.stored_bool(value),
             ExprKind::ToUnits { value, unit, round_up } => self.time_units(value, *unit, *round_up),
             ExprKind::Arith { op: ArithOp::Mod, left, right } => {
                 let (l, a, b, c) = (self.operand(left), self.divisor(right), self.divisor(right), self.divisor(right));
@@ -628,6 +630,26 @@ impl Writer {
         let name = if unit == TimeUnit::Milliseconds { "millisecond" } else { "microsecond" };
         format!(
             "({epoch} + ({whole} / {per_second}) * INTERVAL '1 second' + ({rest} % {per_second}) * INTERVAL '1 {name}')"
+        )
+    }
+
+    fn stored_bool(&mut self, value: &Expr) -> String {
+        let (yes, no, other, again) = (self.value(value), self.value(value), self.value(value), self.value(value));
+        // Reading the column again stops the databases from computing the error before they need it.
+        let (t, f, fail) = match self.dialect {
+            Dialect::Postgres => (
+                "TRUE",
+                "FALSE",
+                format!(
+                    "CAST(CAST('KayCue found a stored Boolean that is not true or false' || LEFT({again}, 0) AS integer) \
+                     AS boolean)"
+                ),
+            ),
+            Dialect::MySql => ("TRUE", "FALSE", format!("(9223372036854775807 + (1 + LENGTH({again})))")),
+            Dialect::Sqlite => ("1", "0", sqlite::FAIL.to_owned()),
+        };
+        format!(
+            "(CASE WHEN {yes} = 'true' THEN {t} WHEN {no} = 'false' THEN {f} WHEN {other} IS NOT NULL THEN {fail} END)"
         )
     }
 
