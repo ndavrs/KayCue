@@ -111,6 +111,7 @@ Treat these rules as one layer of protection. A user may learn something about h
 | Type | Postgres | MySQL | SQLite |
 |---|---|---|---|
 | `bool` | `boolean` | `TINYINT(1)`, `BIT(1)` | `INTEGER` holding 0 or 1 |
+| `bool` stored as text | any text type holding `true` or `false` | the same | `TEXT` holding `true` or `false` |
 | `long` | `smallint`, `integer`, `bigint` | signed integer types | `INTEGER` |
 | `real` | any numeric type | any numeric type | `REAL`, `NUMERIC` |
 | `string` | `text`, `varchar`, `char` | any text type | `TEXT` |
@@ -130,9 +131,17 @@ If the database stores a `datetime` or `timespan` as an integer, declare its uni
 
 Users then write queries such as `where created_at > ago(1h) and duration > 30s`. The results do not show the unit: a `datetime` looks like any other, and a `timespan` is always a whole number of microseconds.
 
+If the database stores a `bool` as the text `true` or `false`, declare that with `"storage": "text"`:
+
+```python
+"columns": {"failed": {"type": "bool", "storage": "text"}}
+```
+
+Users then write `where failed`, and the results look like any other `bool`. Any other text, such as `TRUE`, makes a query that reads it fail. A condition such as `where failed` or `where not(failed)` only skips such a row, because it compares the stored text so that the database can use an index.
+
 SQLite has no datetime type. KayCue reads text such as `2024-01-31`, `2024-01-31 10:30:00`, and `2024-01-31T10:30:00.5+05:30`, and treats it as UTC if it has no offset. Numbers, such as Unix timestamps, need a unit. If a query reads one without it, SQLite reports an "integer overflow" error, because it has no other way to report a bad value.
 
-Some comparisons cannot use an index: `string` and `real` columns on MySQL, and `real` columns and `datetime` columns without a unit on SQLite. For large tables, use a `long` column, or a `datetime` with a unit, in `where`.
+Some comparisons cannot use an index: `string`, `real`, and text `bool` columns on MySQL, and `real` columns and `datetime` columns without a unit on SQLite. For large tables, use a `long` column, or a `datetime` with a unit, in `where`.
 
 ### Query JSON
 
@@ -172,6 +181,24 @@ A column can have a different name in KQL than in the database. Give it a `sourc
 ```
 
 Queries, results, error messages, and access rules use only the KQL name. Two columns of a table cannot have the same source, because hiding one of them would leave its data visible in the other.
+
+### Identify the rows of a result
+
+An application often opens a record when the user clicks a row, but the query can drop the column that identifies it. If you name that column as the `key` of the table, every row has its value:
+
+```python
+"Runs": {
+    "columns": {"id": "long", "name": "string"},
+    "key": "id",
+}
+```
+
+```python
+query = user.compile("Runs | project name", "sqlite")
+# For each row, the value of the column query.key.name is the id. Do not show it, because it is not in query.columns.
+```
+
+The database returns the key after the other columns. Its name is never the name of another column, so it can differ between queries. After `summarize`, `distinct`, and `count`, each row stands for several rows of the table, so `query.key` is `None`. An access rule cannot hide the key.
 
 ### Read the results
 

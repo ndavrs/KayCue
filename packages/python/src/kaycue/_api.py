@@ -44,8 +44,15 @@ class StoredColumn(_Source):
     """For a datetime, the number counts from 1970-01-01 UTC."""
 
 
+class TextColumn(_Source):
+    """A bool that the database stores as the text `true` or `false`."""
+
+    type: Literal["bool"]
+    storage: Literal["text"]
+
+
 class _TableColumns(TypedDict):
-    columns: Mapping[str, ColumnType | NativeColumn | DynamicColumn | StoredColumn]
+    columns: Mapping[str, ColumnType | NativeColumn | DynamicColumn | StoredColumn | TextColumn]
     """The columns and their types. Without a `source`, the name must match the database exactly. A
     timespan always needs a unit, such as `{"type": "timespan", "unit": "milliseconds"}`."""
 
@@ -53,6 +60,9 @@ class _TableColumns(TypedDict):
 class TableDefinition(_TableColumns, total=False):
     source: str | Sequence[str]
     """The name in the database, such as `["public", "events"]`. The default is the table's KQL name."""
+    key: str
+    """The column that identifies a row, such as `id`. Results then have its value for every row, even
+    if the query drops the column. An access rule cannot hide it."""
 
 
 class _Hide(TypedDict, total=False):
@@ -110,6 +120,10 @@ class CompiledQuery:
     params: tuple[bool | int | float | str, ...]
     """The values to bind, in order."""
     columns: list[Column]
+    key: Column | None = None
+    """The column that identifies the table row behind each result row. The database returns it as one
+    more column after `columns`, and the user did not ask for it, so do not show it. Its name can differ
+    between queries. It is None if the table has no `key`, and after `summarize`, `distinct`, and `count`."""
 
 
 @dataclass(frozen=True)
@@ -194,10 +208,12 @@ class UserQueries:
         result = self._call("compile", query=query, dialect=dialect_name, maxRows=self._max_rows)
         if "diagnostics" in result:
             raise KqlError(_diagnostics(query, result["diagnostics"]))
+        key = result["key"]
         return CompiledQuery(
             sql=result["sql"],
             params=tuple(int(p["bigInt"]) if isinstance(p, dict) else p for p in result["params"]),
             columns=[Column(c["name"], c["type"]) for c in result["columns"]],
+            key=key and Column(key["name"], key["type"]),
         )
 
     def check(self, query: str) -> list[Diagnostic]:

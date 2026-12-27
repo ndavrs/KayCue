@@ -17,7 +17,10 @@ file = json.loads(path.read_text(encoding="utf-8"))
 
 
 def to_schema(tables: Any) -> KayCue:
-    return KayCue(tables={t["name"]: {"source": t["source"], "columns": to_columns(t["columns"])} for t in tables})
+    def to_table(name: str, columns: Any, **options: Any) -> Any:
+        return name, {"columns": to_columns(columns), **options}
+
+    return KayCue(tables=dict(to_table(**t) for t in tables))
 
 
 def to_columns(columns: Any) -> Any:

@@ -277,6 +277,12 @@ def test_row_filters_accept_lists_and_common_mappings() -> None:
         {"T": {"columns": {"a": {"type": "datetime", "unit": None}}}},
         {"T": {"columns": {"a": {"type": "datetime", "unit": 1000}}}},
         {"T": {"columns": {"a": {"type": "datetime", "unit": "s"}}}},
+        {"T": {"columns": {"a": {"type": "bool", "storage": None}}}},
+        {"T": {"columns": {"a": {"type": "bool", "storage": "Text"}}}},
+        {"T": {"columns": {"a": {"type": "long", "storage": "text"}}}},
+        {"T": {"columns": {"a": "long"}, "key": None}},
+        {"T": {"columns": {"a": "long"}, "key": ["a"]}},
+        {"T": {"columns": {"a": "long"}, "key": "b"}},
         {"T": {"columns": {"a": {"type": "timespan"}}}},
         {"T": {"columns": {"a": {"type": "long", "source": None}}}},
         {"T": {"columns": {"a": {"type": "long", "source": ["b"]}}}},
@@ -311,6 +317,20 @@ def test_reads_datetimes_and_timespans_that_are_stored_as_integers() -> None:
     )
     assert query.params == (1704067200000, 60)
     assert [c.type for c in query.columns] == ["long", "datetime", "timespan"]
+
+
+def test_reads_booleans_that_are_stored_as_text_and_carries_the_key() -> None:
+    runs = KayCue(
+        tables={"Runs": {"columns": {"id": "long", "failed": {"type": "bool", "storage": "text"}}, "key": "id"}}
+    )
+    user = runs.for_user(tables={"Runs": {"where": {"failed": True}}})
+    query = user.compile("Runs | project failed", "sqlite")
+    assert query.params == ("true",)
+    assert query.columns == [Column("failed", "bool")]
+    assert query.key == Column("kaycue_key", "long")
+    assert user.compile("Runs | count", "sqlite").key is None
+    with pytest.raises(KayCueConfigError):
+        runs.for_user(tables={"Runs": {"all_rows": True, "hide": ["id"]}})
 
 
 def test_suggests_the_known_paths_of_a_dynamic_column() -> None:

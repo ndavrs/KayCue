@@ -20,6 +20,7 @@ from ._api import (
     Span,
     StoredColumn,
     TableDefinition,
+    TextColumn,
     TimeUnit,
     UserQueries,
 )
@@ -47,6 +48,7 @@ __all__ = [
     "Span",
     "StoredColumn",
     "TableDefinition",
+    "TextColumn",
     "TimeUnit",
     "UserQueries",
     "from_utf16",

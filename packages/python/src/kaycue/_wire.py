@@ -88,25 +88,30 @@ def schema(tables: object) -> list[dict[str, Any]]:
 
 def _table(name: str, value: object) -> dict[str, Any]:
     what = f"The table '{name}'"
-    table = _options(value, ["source", "columns"], what)
+    table = _options(value, ["source", "columns", "key"], what)
     if "columns" not in table:
         raise KayCueConfigError(f"{what} needs 'columns'.")
     columns = _mapping(table["columns"], f"{what}: 'columns'")
     source = table.get("source", name)
     parts = [source] if isinstance(source, str) else _names(source, f"{what}: 'source'")
-    return {"name": name, "source": parts, "columns": [_column(c, v, what) for c, v in columns.items()]}
+    wire = {"name": name, "source": parts, "columns": [_column(c, v, what) for c, v in columns.items()]}
+    if "key" in table:
+        if not isinstance(table["key"], str):
+            raise KayCueConfigError(f"{what}: 'key' must be the name of a column.")
+        wire["key"] = table["key"]
+    return wire
 
 
 def _column(name: str, value: object, table: str) -> list[Any]:
-    """A column is the name of its type, or a dict that can also have a unit, a source, and
-    known paths.
+    """A column is the name of its type, or a dict that can also have a unit, a storage, a
+    source, and known paths.
     """
     if isinstance(value, str):
         return [name, value]
     what = f"{table}: The column '{name}'"
     if not isinstance(value, Mapping):
         raise KayCueConfigError(f"{what} must be a str or a dict, but it is a value of type {type(value).__name__}.")
-    column = _options(value, ["type", "unit", "source", "paths"], what)
+    column = _options(value, ["type", "unit", "storage", "source", "paths"], what)
     kind = column.pop("type", None)
     if not isinstance(kind, str):
         raise KayCueConfigError(f"{what} needs a 'type', which must be a str.")
