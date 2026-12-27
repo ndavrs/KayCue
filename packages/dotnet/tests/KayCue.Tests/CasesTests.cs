@@ -79,7 +79,8 @@ public class CasesTests
                 {
                     sql = compiled.Sql,
                     @params = compiled.Params.Select(p => p is long v ? new { bigInt = v.ToString() } : p),
-                    columns = compiled.Columns.Select(c => new { name = c.Name, type = c.Type.ToString().ToLowerInvariant() }),
+                    columns = compiled.Columns.Select(FromColumn),
+                    key = compiled.Key is null ? null : FromColumn(compiled.Key),
                 };
             case "check":
                 return new { diagnostics = User().Check(Text("query")).Select(FromDiagnostic) };
@@ -110,6 +111,8 @@ public class CasesTests
         }
     }
 
+    private static object FromColumn(ResultColumn c) => new { name = c.Name, type = c.Type.ToString().ToLowerInvariant() };
+
     private static object FromSpan(TextSpan span) => new { start = span.Start, end = span.End };
 
     private static object FromDiagnostic(Diagnostic d) => new { code = d.Code, message = d.Message, span = FromSpan(d.Span) };
@@ -119,7 +122,8 @@ public class CasesTests
             t => t.GetProperty("name").GetString()!,
             t => new TableDefinition(
                 t.GetProperty("columns").EnumerateArray().Select(ToColumn),
-                t.GetProperty("source").EnumerateArray().Select(p => p.GetString()!)));
+                t.GetProperty("source").EnumerateArray().Select(p => p.GetString()!),
+                t.TryGetProperty("key", out var key) ? key.GetString() : null));
 
     private static ColumnDefinition ToColumn(JsonElement column)
     {
@@ -132,7 +136,8 @@ public class CasesTests
             Option("source"),
             column.GetArrayLength() == 3 && column[2].TryGetProperty("paths", out var paths)
                 ? paths.EnumerateArray().Select(p => KeyValuePair.Create(p[0].GetString()!, ToEnum<ColumnType>(p[1].GetString()!)))
-                : null);
+                : null,
+            Option("storage") is { } storage ? ToEnum<Storage>(storage) : null);
     }
 
     /// <summary>A name that the enum does not have becomes an undefined member, which is this mistake in C#.</summary>

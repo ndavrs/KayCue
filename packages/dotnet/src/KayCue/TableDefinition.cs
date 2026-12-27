@@ -57,6 +57,13 @@ public enum TimeUnit
     Microseconds,
 }
 
+/// <summary>A form in which the database stores the values of a column, if it is not the usual type.</summary>
+public enum Storage
+{
+    /// <summary>A Boolean as the text <c>true</c> or <c>false</c>.</summary>
+    Text = 1,
+}
+
 /// <summary>
 /// Describes a column of a table. Tuples such as <c>("id", ColumnType.Long)</c> and
 /// <c>("ts", ColumnType.DateTime, TimeUnit.Milliseconds)</c> convert to this type implicitly.
@@ -75,12 +82,17 @@ public enum TimeUnit
 /// the column, such as <c>exit.code</c> or <c>items[0].id</c>. An index stands for every element. This only helps
 /// <see cref="UserQueries.Complete"/> and <see cref="UserQueries.Hover"/>, and changes no query.
 /// </param>
+/// <param name="Storage">
+/// Means that the database stores the column in another form, such as a Boolean as text. If it is null, the column has
+/// the database's own type.
+/// </param>
 public readonly record struct ColumnDefinition(
     string Name,
     ColumnType Type,
     TimeUnit? Unit = null,
     string? Source = null,
-    IEnumerable<KeyValuePair<string, ColumnType>>? Paths = null)
+    IEnumerable<KeyValuePair<string, ColumnType>>? Paths = null,
+    Storage? Storage = null)
 {
     /// <summary>Describes a column that has the database's own type.</summary>
     public static implicit operator ColumnDefinition((string Name, ColumnType Type) column) => new(column.Name, column.Type);
@@ -95,15 +107,20 @@ public sealed class TableDefinition
 {
     private readonly ColumnDefinition[] _columns;
     private readonly string[]? _source;
+    private readonly string? _key;
 
     /// <summary>Describes a table.</summary>
     /// <param name="columns">The columns, in order. The names must match the database exactly.</param>
     /// <param name="source">
     /// The name in the database, such as <c>["public", "events"]</c>. The default is the table's KQL name.
     /// </param>
+    /// <param name="key">
+    /// The column that identifies a row, such as <c>id</c>. Results then have its value for every row, even if the query
+    /// drops the column. An access rule cannot hide it. <see cref="CompiledQuery.Key"/> describes it.
+    /// </param>
     /// <exception cref="KayCueConfigException">A list or a name is null.</exception>
-    public TableDefinition(IEnumerable<(string Name, ColumnType Type)> columns, IEnumerable<string>? source = null)
-        : this(columns?.Select(column => (ColumnDefinition)column)!, source)
+    public TableDefinition(IEnumerable<(string Name, ColumnType Type)> columns, IEnumerable<string>? source = null, string? key = null)
+        : this(columns?.Select(column => (ColumnDefinition)column)!, source, key)
     {
     }
 
@@ -112,13 +129,22 @@ public sealed class TableDefinition
     /// <param name="source">
     /// The name in the database, such as <c>["public", "events"]</c>. The default is the table's KQL name.
     /// </param>
+    /// <param name="key">
+    /// The column that identifies a row, such as <c>id</c>. Results then have its value for every row, even if the query
+    /// drops the column. An access rule cannot hide it. <see cref="CompiledQuery.Key"/> describes it.
+    /// </param>
     /// <exception cref="KayCueConfigException">A list or a name is null.</exception>
     // Lets a list mix tuples and `new(...)`, because both constructors would otherwise fit some lists.
     [OverloadResolutionPriority(1)]
-    public TableDefinition(IEnumerable<ColumnDefinition> columns, IEnumerable<string>? source = null)
+    public TableDefinition(IEnumerable<ColumnDefinition> columns, IEnumerable<string>? source = null, string? key = null)
     {
         _columns = [.. Wire.Copy(columns, "The list of columns").Select(c => c with { Paths = c.Paths?.ToArray() })];
         _source = source?.ToArray();
+        _key = key;
+        if (key is not null)
+        {
+            Wire.Text(key, "The key of a table");
+        }
         foreach (var column in _columns)
         {
             foreach (var (path, _) in column.Paths ?? [])
@@ -143,17 +169,21 @@ public sealed class TableDefinition
         writer.WriteString("name", name);
         writer.WriteStrings("source", _source ?? [name]);
         writer.WriteStartArray("columns");
-        foreach (var (column, type, unit, columnSource, paths) in _columns)
+        foreach (var (column, type, unit, columnSource, paths, storage) in _columns)
         {
             writer.WriteStartArray();
             writer.WriteStringValue(column);
             writer.WriteStringValue(Wire.Name(type));
-            if (unit is not null || columnSource is not null || paths is not null)
+            if (unit is not null || columnSource is not null || paths is not null || storage is not null)
             {
                 writer.WriteStartObject();
                 if (unit is { } value)
                 {
                     writer.WriteString("unit", Wire.Name(value));
+                }
+                if (storage is { } form)
+                {
+                    writer.WriteString("storage", Wire.Name(form));
                 }
                 if (columnSource is not null)
                 {
@@ -176,6 +206,10 @@ public sealed class TableDefinition
             writer.WriteEndArray();
         }
         writer.WriteEndArray();
+        if (_key is not null)
+        {
+            writer.WriteString("key", _key);
+        }
         writer.WriteEndObject();
     }
 }

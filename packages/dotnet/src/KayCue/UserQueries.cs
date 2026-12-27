@@ -46,8 +46,8 @@ public sealed class UserQueries
         return new CompiledQuery(
             Text(response, "sql"),
             ReadList(response.GetProperty("params"), ReadParam),
-            ReadList(response.GetProperty("columns"), column =>
-                new ResultColumn(Text(column, "name"), Enum.Parse<ColumnType>(Text(column, "type"), ignoreCase: true))));
+            ReadList(response.GetProperty("columns"), ReadColumn),
+            response.GetProperty("key") is { ValueKind: not JsonValueKind.Null } key ? ReadColumn(key) : null);
     }
 
     /// <summary>Returns the errors in a query, or an empty list.</summary>
@@ -102,6 +102,9 @@ public sealed class UserQueries
 
     private static IReadOnlyList<T> ReadList<T>(JsonElement array, Func<JsonElement, T> read) =>
         Array.AsReadOnly(array.EnumerateArray().Select(read).ToArray());
+
+    private static ResultColumn ReadColumn(JsonElement column) =>
+        new(Text(column, "name"), Enum.Parse<ColumnType>(Text(column, "type"), ignoreCase: true));
 
     private static TextSpan ReadSpan(JsonElement span) =>
         new(span.GetProperty("start").GetInt32(), span.GetProperty("end").GetInt32());

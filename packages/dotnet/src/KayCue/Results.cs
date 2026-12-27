@@ -20,7 +20,16 @@ public sealed record ResultColumn(string Name, ColumnType Type);
 /// <param name="Sql">The SQL text. Postgres uses <c>$1</c> for parameters, and MySQL and SQLite use <c>?</c>.</param>
 /// <param name="Params">The values to bind, in order. Each is a bool, long, double, or string.</param>
 /// <param name="Columns">The columns of the result, in order.</param>
-public sealed record CompiledQuery(string Sql, IReadOnlyList<object> Params, IReadOnlyList<ResultColumn> Columns);
+/// <param name="Key">
+/// The column that identifies the table row behind each result row. The database returns it as one more column after
+/// <paramref name="Columns"/>, and the user did not ask for it, so do not show it. Its name can differ between queries. It
+/// is null if the table has no key, and after <c>summarize</c>, <c>distinct</c>, and <c>count</c>.
+/// </param>
+public sealed record CompiledQuery(
+    string Sql,
+    IReadOnlyList<object> Params,
+    IReadOnlyList<ResultColumn> Columns,
+    ResultColumn? Key = null);
 
 /// <summary>A suggestion for an editor.</summary>
 /// <param name="Label">The name to show.</param>

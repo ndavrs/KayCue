@@ -256,6 +256,11 @@ public class UnitTests
         Rejects(() => Create(new([("a", ColumnType.DateTime, default(TimeUnit))])));
         Rejects(() => Create(new([("a", ColumnType.DateTime, (TimeUnit)99)])));
         Rejects(() => new TableDefinition([default(ColumnDefinition)]));
+        Rejects(() => Create(new([new("a", ColumnType.Bool, Storage: (Storage)99)])));
+        Rejects(() => Create(new([new("a", ColumnType.Long, Storage: Storage.Text)])));
+        Rejects(() => Create(new([("a", ColumnType.Long)], key: "b")));
+        Rejects(() => Create(new([("a", ColumnType.Long)], key: "")));
+        Rejects(() => Create(new([("a", ColumnType.Long)], key: "\udc00")));
         Rejects(() => Create(new([new("a", ColumnType.Long, Source: "")])));
         static TableDefinition WithPath(ColumnType type, string path, ColumnType pathType) =>
             new([new("a", type, Paths: new Dictionary<string, ColumnType> { [path] = pathType })]);
@@ -303,6 +308,22 @@ public class UnitTests
         Assert.Equal(["id", "level", "ts"], query.Columns.Select(c => c.Name));
         Assert.Matches("t\\.\"severity\".*t\\.\"created\"", query.Sql);
         Rejects(() => calls.ForUser(new Dictionary<string, AccessRule> { ["Calls"] = AccessRule.Where([("severity", "error")]) }));
+    }
+
+    [Fact]
+    public void ReadsBooleansThatAreStoredAsTextAndCarriesTheKey()
+    {
+        var runs = new KayCueTranslator(new Dictionary<string, TableDefinition>
+        {
+            ["Runs"] = new([("id", ColumnType.Long), new("failed", ColumnType.Bool, Storage: Storage.Text)], key: "id"),
+        });
+        var user = runs.ForUser(new Dictionary<string, AccessRule> { ["Runs"] = AccessRule.Where([("failed", true)]) });
+        var query = user.Compile("Runs | project failed", Dialect.Sqlite);
+        Assert.Equal<object>(["true"], query.Params);
+        Assert.Equal([new ResultColumn("failed", ColumnType.Bool)], query.Columns);
+        Assert.Equal(new ResultColumn("kaycue_key", ColumnType.Long), query.Key);
+        Assert.Null(user.Compile("Runs | count", Dialect.Sqlite).Key);
+        Rejects(() => runs.ForUser(new Dictionary<string, AccessRule> { ["Runs"] = AccessRule.AllRows(["id"]) }));
     }
 
     [Fact]
