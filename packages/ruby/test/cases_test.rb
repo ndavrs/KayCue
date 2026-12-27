@@ -10,7 +10,7 @@ class CasesTest < Minitest::Test
   FILE = JSON.parse(File.read(File.expand_path("../../../crates/kaycue-wasm/cases.json", __dir__), encoding: "UTF-8"))
 
   def self.schema(tables)
-    KayCue::Schema.new(tables: tables.to_h { |t| [t["name"], { source: t["source"], columns: columns(t["columns"]) }] })
+    KayCue::Schema.new(tables: tables.to_h { |t| [t["name"], { **t.except("name"), "columns" => columns(t["columns"]) }] })
   end
 
   def self.column_options(options) = options.to_h { |key, value| [key, key == "paths" ? value.to_h : value] }
@@ -64,7 +64,8 @@ class CasesTest < Minitest::Test
     when "compile"
       out = user.compile(query, dialect)
       params = out.params.map { |param| Integer === param ? { "bigInt" => param.to_s } : param }
-      { "sql" => out.sql, "params" => params, "columns" => out.columns.map { |c| c.to_h.transform_keys(&:to_s) } }
+      { "sql" => out.sql, "params" => params, "columns" => out.columns.map { |c| c.to_h.transform_keys(&:to_s) },
+        "key" => out.key&.to_h&.transform_keys(&:to_s) }
     when "check" then diagnostics(user.check(query), query)
     when "complete"
       out = user.complete(query, index(query, request["offset"]))

@@ -211,10 +211,13 @@ class UnitTest < Minitest::Test
       { T: { columns: { a: :long }, sorce: "t" } }, { T: { columns: { a: :long }, source: nil } },
       { T: { columns: { a: :long }, source: [] } }, { T: { columns: { a: :long }, source: [1] } },
       { T: { columns: { a: :long } }, "T" => { columns: { a: :long } } }, { nil => { columns: { a: :long } } },
+      { T: { columns: { a: :long }, key: nil } }, { T: { columns: { a: :long }, key: [:a] } },
+      { T: { columns: { a: :long }, key: :b } },
       { T: Hash.new({ a: :long }) }, { T: { columns: { a: { type: :long, source: :b }, b: :long } } },
       *[
         %i[datetime seconds], {}, { unit: :seconds }, { type: :datetime, units: :seconds }, { type: :datetime, unit: nil },
         { type: :datetime, unit: 1000 }, { type: :datetime, unit: :s }, { type: :timespan },
+        { type: :bool, storage: nil }, { type: :bool, storage: :Text }, { type: :long, storage: :text },
         { type: :long, source: nil }, { type: :long, source: [:b] }, { type: :long, source: "" },
         { type: :dynamic, paths: nil }, { type: :dynamic, paths: [%i[b long]] }, { type: :dynamic, paths: { b: nil } },
         { type: :dynamic, paths: { b: :int } }, { type: :dynamic, paths: { "b c" => :long } }, { type: :long, paths: { b: :long } },
@@ -234,6 +237,18 @@ class UnitTest < Minitest::Test
                  .compile("Calls | where ts > datetime(2024-01-01) and d > 1m", "sqlite")
     assert_equal [1_704_067_200_000, 60], query.params
     assert_equal %w[long datetime timespan], query.columns.map(&:type)
+  end
+
+  def test_reads_booleans_that_are_stored_as_text_and_carries_the_key
+    columns = { id: :long, failed: { type: :bool, storage: :text } }
+    runs = KayCue::Schema.new(tables: { Runs: { columns:, key: :id } })
+    user = runs.for_user(tables: { Runs: { where: { failed: true } } })
+    query = user.compile("Runs | project failed", "sqlite")
+    assert_equal ["true"], query.params
+    assert_equal [KayCue::Column.new(name: "failed", type: "bool")], query.columns
+    assert_equal KayCue::Column.new(name: "kaycue_key", type: "long"), query.key
+    assert_nil user.compile("Runs | count", "sqlite").key
+    assert_raises(KayCue::ConfigError) { runs.for_user(tables: { Runs: { all_rows: true, hide: [:id] } }) }
   end
 
   def test_suggests_the_known_paths_of_a_dynamic_column

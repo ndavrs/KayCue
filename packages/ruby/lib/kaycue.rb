@@ -33,7 +33,11 @@ module KayCue
   Column = Data.define(:name, :type)
 
   # A translated query. `params` holds the values to bind, in order. `columns` is an array of Column objects.
-  CompiledQuery = Data.define(:sql, :params, :columns)
+  #
+  # `key` is the Column that identifies the table row behind each result row. The database returns it as one
+  # more column after `columns`, and the user did not ask for it, so do not show it. Its name can differ
+  # between queries. It is nil if the table has no `key`, and after `summarize`, `distinct`, and `count`.
+  CompiledQuery = Data.define(:sql, :params, :columns, :key)
 
   # Suggestions for the cursor position. `replace` is the range that the chosen item replaces.
   Completions = Data.define(:replace, :items)
@@ -57,9 +61,12 @@ module KayCue
     #   name in the database. Access rules always use the KQL name. For a dynamic column, it can have
     #   `paths`, which lists paths that the values usually have and their types, such as
     #   `{ "exit.code" => :long, "items[0].id" => :long }`. An index stands for every element. This only
-    #   helps `complete` and `hover`, and changes no query.
+    #   helps `complete` and `hover`, and changes no query. A bool that the database stores as the text
+    #   `true` or `false` needs `{ type: :bool, storage: :text }`.
     # - `source` is the name in the database, such as `["public", "events"]`. The default is the
     #   table's KQL name.
+    # - `key` is the column that identifies a row, such as `:id`. Results then have its value for every row,
+    #   even if the query drops the column. An access rule cannot hide it.
     #
     #   KayCue::Schema.new(tables: {
     #     Events: { source: ["public", "events"], columns: { tenant_id: :long, level: :string } },
@@ -119,10 +126,12 @@ module KayCue
       result = call("compile", query, dialect:, maxRows: @max_rows)
       raise KqlError, diagnostics(query, result) if result.key?("diagnostics")
 
+      key = result["key"]
       CompiledQuery.new(
         sql: result["sql"],
         params: result["params"].map { |param| Hash === param ? Integer(param.fetch("bigInt"), 10) : param },
         columns: result["columns"].map { |column| Column.new(name: column["name"], type: column["type"]) },
+        key: key && Column.new(name: key["name"], type: key["type"]),
       )
     end
 

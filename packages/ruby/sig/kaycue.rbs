@@ -35,8 +35,9 @@ module KayCue
     attr_reader sql: String
     attr_reader params: Array[filter_value]
     attr_reader columns: Array[Column]
+    attr_reader key: Column?
 
-    def self.new: (sql: String, params: Array[filter_value], columns: Array[Column]) -> instance
+    def self.new: (sql: String, params: Array[filter_value], columns: Array[Column], key: Column?) -> instance
   end
 
   class Completions < Data

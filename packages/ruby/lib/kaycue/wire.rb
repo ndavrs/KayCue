@@ -11,7 +11,7 @@ module KayCue
     def tables(tables)
       entries(tables, "'tables'").map do |name, table|
         what = "The table '#{name}'"
-        table = options(table, %w[source columns], what)
+        table = options(table, %w[source columns key], what)
         raise ConfigError, "#{what} needs 'columns'." unless table.key?("columns")
 
         source = table.fetch("source", name)
@@ -21,15 +21,17 @@ module KayCue
           name:,
           source: source.map { |part| name_text(part, "#{what}: 'source'") },
           columns: columns.map { |name, column| column(name, column, "#{what}: the column '#{name}'") },
+          **(table.key?("key") ? { key: name_text(table["key"], "#{what}: 'key'") } : {}),
         }
       end
     end
 
-    # A column is the name of its type, or a hash that can also have a unit, a source, and known paths.
+    # A column is the name of its type, or a hash that can also have a unit, a storage, a source, and known
+    # paths.
     def column(name, column, what)
       return [name, name_text(column, what)] unless Hash === column
 
-      column = options(column, %w[type unit source paths], what)
+      column = options(column, %w[type unit storage source paths], what)
       type = name_text(column.delete("type"), "#{what}: 'type'")
       return [name, type] if column.empty?
 
