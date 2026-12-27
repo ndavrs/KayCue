@@ -33,3 +33,8 @@ new KayCue({
 new KayCue({ tables: { T: { columns: { a: { type: "dynamic", source: "b", paths: { "c.d": "long", e: "timespan" } } } } } });
 // @ts-expect-error A string has no paths.
 new KayCue({ tables: { T: { columns: { a: { type: "string", paths: { b: "long" } } } } } });
+new KayCue({ tables: { T: { columns: { a: { type: "bool", storage: "text", source: "b" } }, key: "a" } } });
+// @ts-expect-error Only a bool can be stored as text.
+new KayCue({ tables: { T: { columns: { a: { type: "long", storage: "text" } } } } });
+const key: string | undefined = user.compile("Events", "postgres").key?.name;
+report(key);

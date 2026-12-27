@@ -129,6 +129,12 @@ test("rejects an invalid schema", () => {
     { T: { columns: { a: { type: "datetime", unit: undefined } } } },
     { T: { columns: { a: { type: "datetime", unit: 1000 } } } },
     { T: { columns: { a: { type: "datetime", unit: "s" } } } },
+    { T: { columns: { a: { type: "bool", storage: undefined } } } },
+    { T: { columns: { a: { type: "bool", storage: "Text" } } } },
+    { T: { columns: { a: { type: "long", storage: "text" } } } },
+    { T: { columns: { a: "long" }, key: undefined } },
+    { T: { columns: { a: "long" }, key: ["a"] } },
+    { T: { columns: { a: "long" }, key: "b" } },
     { T: { columns: { a: { type: "timespan" } } } },
     { T: { columns: { a: { type: "long", source: undefined } } } },
     { T: { columns: { a: { type: "long", source: ["b"] } } } },
@@ -152,6 +158,18 @@ test("reads datetimes and timespans that are stored as integers", () => {
   const query = calls.forUser({ tables: { Calls: { allRows: true } } }).compile("Calls | where ts > datetime(2024-01-01) and d > 1m", "sqlite");
   assert.deepEqual(query.params, [1704067200000n, 60n]);
   assert.deepEqual(query.columns.map((c) => c.type), ["long", "datetime", "timespan"]);
+});
+
+test("reads Booleans that are stored as text, and carries the key", () => {
+  const columns = { id: "long", failed: { type: "bool", storage: "text" } };
+  const runs = new KayCue({ tables: { Runs: { columns, key: "id" } } });
+  const user = runs.forUser({ tables: { Runs: { where: { failed: true } } } });
+  const query = user.compile("Runs | project failed", "sqlite");
+  assert.deepEqual(query.params, ["true"]);
+  assert.deepEqual(query.columns, [{ name: "failed", type: "bool" }]);
+  assert.deepEqual(query.key, { name: "kaycue_key", type: "long" });
+  assert.equal(user.compile("Runs | count", "sqlite").key, null);
+  assert.throws(() => runs.forUser({ tables: { Runs: { allRows: true, hide: ["id"] } } }), KayCueConfigError);
 });
 
 test("suggests the known paths of a dynamic column", () => {

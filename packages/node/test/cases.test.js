@@ -11,7 +11,7 @@ const toOptions = ({ paths, ...options }) => ({ ...options, ...(paths && { paths
 const toColumn = ([name, type, options]) => [name, options ? { type, ...toOptions(options) } : type];
 const toSchema = (tables) => ({
   tables: Object.fromEntries(
-    tables.map(({ name, source, columns }) => [name, { source, columns: Object.fromEntries(columns.map(toColumn)) }]),
+    tables.map(({ name, columns, ...table }) => [name, { ...table, columns: Object.fromEntries(columns.map(toColumn)) }]),
   ),
 });
 const toValue = (value) => ("bigInt" in value ? BigInt(value.bigInt) : Object.values(value)[0]);

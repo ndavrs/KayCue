@@ -82,13 +82,13 @@ function wireAccess(tables) {
   });
 }
 
-/** A column is the name of its type, or an object that can also have a unit, a source, and known paths. */
+/** A column is the name of its type, or an object that can also have a unit, a storage, a source, and known paths. */
 function wireColumn(name, column, table) {
   if (typeof column === "string") {
     return [name, column];
   }
   const what = `The column '${name}' of the table '${table}'`;
-  checkOptions(column, ["type", "unit", "source", "paths"], what);
+  checkOptions(column, ["type", "unit", "storage", "source", "paths"], what);
   const { type, ...options } = column;
   if (typeof type !== "string") {
     throw new KayCueConfigError(`${what} needs a 'type'.`);
@@ -113,15 +113,19 @@ function wireTables(tables) {
     throw new KayCueConfigError("'tables' must be an object.");
   }
   return Object.entries(tables).map(([name, table]) => {
-    checkOptions(table, ["source", "columns"], `The table '${name}'`);
+    checkOptions(table, ["source", "columns", "key"], `The table '${name}'`);
     const { source = [name], columns } = table;
     if (!isPlainObject(columns)) {
       throw new KayCueConfigError(`The table '${name}' needs 'columns'.`);
+    }
+    if ("key" in table && typeof table.key !== "string") {
+      throw new KayCueConfigError(`The table '${name}': 'key' must be the name of a column.`);
     }
     return {
       name,
       source: Array.isArray(source) ? source : [source],
       columns: Object.entries(columns).map(([column, definition]) => wireColumn(column, definition, name)),
+      ...("key" in table && { key: table.key }),
     };
   });
 }
@@ -217,7 +221,7 @@ class UserQueries {
       throw new KqlError(result.diagnostics);
     }
     const params = result.params.map((p) => (typeof p === "object" ? BigInt(p.bigInt) : p));
-    return { sql: result.sql, params, columns: result.columns };
+    return { sql: result.sql, params, columns: result.columns, key: result.key };
   }
 
   check(query) {

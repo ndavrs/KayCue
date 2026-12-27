@@ -7,15 +7,18 @@ export type FilterValue = boolean | number | bigint | string;
 /**
  * A column with the database's own type for its KQL type, or a datetime or timespan that the database stores as an
  * integer number of units. For a datetime, the number counts from 1970-01-01 UTC. A timespan always needs a unit.
+ * A bool that the database stores as the text `true` or `false` needs `storage: "text"`.
  *
  * `source` is the column's name in the database, if it differs from its KQL name. Access rules use the KQL name.
  */
 export type ColumnDefinition =
   | ColumnType
-  | { type: ColumnType; unit?: never; source?: string }
+  | { type: ColumnType; unit?: never; storage?: never; source?: string }
+  | { type: "bool"; unit?: never; storage: "text"; source?: string }
   | {
       type: "dynamic";
       unit?: never;
+      storage?: never;
       source?: string;
       /**
        * Paths that the values usually have, and their types, such as `{ "exit.code": "long", "items[0].id": "long" }`.
@@ -23,13 +26,18 @@ export type ColumnDefinition =
        */
       paths?: Record<string, ColumnType | "timespan">;
     }
-  | { type: "datetime" | "timespan"; unit: TimeUnit; source?: string };
+  | { type: "datetime" | "timespan"; unit: TimeUnit; storage?: never; source?: string };
 
 export interface TableDefinition {
   /** The name in the database, such as `["public", "events"]`. The default is the table's KQL name. */
   source?: string | string[];
   /** The columns and their types. Without a `source`, the name must match the database exactly. */
   columns: Record<string, ColumnDefinition>;
+  /**
+   * The column that identifies a row, such as `id`. Results then have its value for every row, even if the query drops
+   * the column. An access rule cannot hide it.
+   */
+  key?: string;
 }
 
 /** What one user may read in one table. */
@@ -75,7 +83,18 @@ export interface CompiledQuery {
   /** The values to bind, in order. Integers are bigint values. */
   params: (boolean | number | bigint | string)[];
   /** The result columns. A timespan is a whole number of microseconds, and a dynamic is JSON text. */
-  columns: { name: string; type: ColumnType | "timespan" }[];
+  columns: ResultColumn[];
+  /**
+   * The column that identifies the table row behind each result row. The database returns it as one more column after
+   * `columns`, and the user did not ask for it, so do not show it. Its name can differ between queries. It is null if the
+   * table has no `key`, and after `summarize`, `distinct`, and `count`.
+   */
+  key: ResultColumn | null;
+}
+
+export interface ResultColumn {
+  name: string;
+  type: ColumnType | "timespan";
 }
 
 export interface CompletionItem {
