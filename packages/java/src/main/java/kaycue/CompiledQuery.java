@@ -13,8 +13,11 @@ import java.util.List;
  *     {@code $2}, and so on, which JDBC does not accept.
  * @param params the values to bind, in order. Each is a {@link Boolean}, {@link Long}, {@link Double}, or {@link String}.
  * @param columns the columns of the result, in order
+ * @param key the column that identifies the table row behind each result row. The database returns it as one more column
+ *     after {@code columns}, and the user did not ask for it, so do not show it. Its name can differ between queries. It
+ *     is null if the table has no {@link Table#key}, and after {@code summarize}, {@code distinct}, and {@code count}.
  */
-public record CompiledQuery(Dialect dialect, String sql, List<Object> params, List<Column> columns) {
+public record CompiledQuery(Dialect dialect, String sql, List<Object> params, List<Column> columns, Column key) {
     public CompiledQuery {
         params = List.copyOf(params);
         columns = List.copyOf(columns);

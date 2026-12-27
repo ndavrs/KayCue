@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import com.google.gson.Gson;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
+import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.google.gson.JsonPrimitive;
@@ -31,10 +32,11 @@ class CasesTest {
     /** This package rejects these before it calls the core, so its messages are its own. */
     private static final Set<String> CHECKED_HERE =
             Set.of("an unknown dialect", "rejects a filter without conditions", "rejects an unknown column type",
-                    "rejects an unknown unit");
+                    "rejects an unknown unit", "rejects an unknown storage");
 
-    /** The methods of {@link Table} cannot express this mistake. */
-    private static final String IMPOSSIBLE = "rejects an unknown column option";
+    /** The methods of {@link Table} cannot express these mistakes. */
+    private static final Set<String> IMPOSSIBLE =
+            Set.of("rejects an unknown column option", "rejects a unit together with a storage");
 
     private static KayCue shared;
 
@@ -44,7 +46,7 @@ class CasesTest {
         shared = new KayCue(toSchema(file.getAsJsonArray("tables")));
         assertFalse(file.getAsJsonArray("cases").isEmpty());
         return stream(file.getAsJsonArray("cases")).map(JsonElement::getAsJsonObject)
-                .filter(c -> !c.get("name").getAsString().equals(IMPOSSIBLE))
+                .filter(c -> !IMPOSSIBLE.contains(c.get("name").getAsString()))
                 .map(c -> DynamicTest.dynamicTest(c.get("name").getAsString(), () -> run(c)));
     }
 
@@ -115,14 +117,17 @@ class CasesTest {
         }
         json.add("params", params);
         JsonArray columns = new JsonArray();
-        for (CompiledQuery.Column column : query.columns()) {
-            JsonObject wire = new JsonObject();
-            wire.addProperty("name", column.name());
-            wire.addProperty("type", column.type().wireName);
-            columns.add(wire);
-        }
+        query.columns().forEach(column -> columns.add(toJson(column)));
         json.add("columns", columns);
+        json.add("key", query.key() == null ? JsonNull.INSTANCE : toJson(query.key()));
         return json;
+    }
+
+    private static JsonObject toJson(CompiledQuery.Column column) {
+        JsonObject wire = new JsonObject();
+        wire.addProperty("name", column.name());
+        wire.addProperty("type", column.type().wireName);
+        return wire;
     }
 
     private static Map<String, Table> toSchema(JsonArray tables) {
@@ -140,7 +145,14 @@ class CasesTest {
                     JsonObject options = column.get(2).getAsJsonObject();
                     TimeUnit unit = options.has("unit") ? TimeUnit.fromName(options.get("unit").getAsString()) : null;
                     String source = options.has("source") ? options.get("source").getAsString() : null;
-                    if (source == null && unit == null) {
+                    if (options.has("storage")) {
+                        Storage storage = Storage.fromName(options.get("storage").getAsString());
+                        if (source == null) {
+                            table.column(name, type, storage);
+                        } else {
+                            table.column(name, type, storage, source);
+                        }
+                    } else if (source == null && unit == null) {
                         table.column(name, type);
                     } else if (source == null) {
                         table.column(name, type, unit);
@@ -156,6 +168,9 @@ class CasesTest {
                         }
                     }
                 }
+            }
+            if (wire.has("key")) {
+                table.key(wire.get("key").getAsString());
             }
             schema.put(wire.get("name").getAsString(), table);
         }

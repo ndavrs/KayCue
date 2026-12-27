@@ -125,6 +125,7 @@ Treat these rules as one layer of protection. A user may learn something about h
 | `ColumnType` | Postgres | MySQL | SQLite |
 |---|---|---|---|
 | `BOOL` | `boolean` | `TINYINT(1)`, `BIT(1)` | `INTEGER` holding 0 or 1 |
+| `BOOL` stored as text | any text type holding `true` or `false` | the same | `TEXT` holding `true` or `false` |
 | `LONG` | `smallint`, `integer`, `bigint` | signed integer types | `INTEGER` |
 | `REAL` | any numeric type | any numeric type | `REAL`, `NUMERIC` |
 | `STRING` | `text`, `varchar`, `char` | any text type | `TEXT` |
@@ -142,6 +143,14 @@ new Table()
 ```
 
 Users then write queries such as `where created_at > ago(1h) and duration > 30s`. The results do not show the unit: a `DATETIME` looks like any other, and a `TIMESPAN` is always a whole number of microseconds.
+
+If the database stores a `BOOL` as the text `true` or `false`, declare that with `Storage.TEXT`:
+
+```java
+new Table().column("failed", ColumnType.BOOL, Storage.TEXT)
+```
+
+Users then write `where failed`, and the results look like any other `BOOL`. Any other text, such as `TRUE`, makes a query that reads it fail. A condition such as `where failed` or `where not(failed)` only skips such a row, because it compares the stored text so that the database can use an index.
 
 SQLite has no datetime type. The [Node.js README](https://github.com/ndavrs/KayCue/blob/main/packages/node/README.md#choose-column-types) describes the text that KayCue reads as a datetime, and which comparisons cannot use an index.
 
@@ -183,6 +192,21 @@ new Table()
 ```
 
 Queries, results, error messages, and access rules use only the KQL name. Two columns of a table cannot have the same source, because hiding one of them would leave its data visible in the other.
+
+### Identify the rows of a result
+
+An application often opens a record when the user clicks a row, but the query can drop the column that identifies it. If you name that column as the key of the table, every row has its value:
+
+```java
+new Table().column("id", ColumnType.LONG).column("name", ColumnType.STRING).key("id")
+```
+
+```java
+CompiledQuery query = user.compile("Runs | project name", Dialect.SQLITE);
+// For each row, resultSet.getLong(query.key().name()) is the id. Do not show it, because it is not in query.columns().
+```
+
+The database returns the key after the other columns. Its name is never the name of another column, so it can differ between queries. After `summarize`, `distinct`, and `count`, each row stands for several rows of the table, so `query.key()` is null. An access rule cannot hide the key.
 
 ### Read the results
 

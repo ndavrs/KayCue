@@ -217,7 +217,7 @@ class UnitTest {
         rejected(() -> new KayCue(Map.of("T", new Table().column("a", ColumnType.DYNAMIC).path("a", "b c", LONG))));
         rejected(() -> new KayCue(Map.of("T", new Table().column("a", LONG).path("a", "b", LONG))));
         rejected(() -> new Table().column("a", DATETIME, TimeUnit.SECONDS, null));
-        rejected(() -> new Table().column("a", DATETIME, null, "b"));
+        rejected(() -> new Table().column("a", DATETIME, (TimeUnit) null, "b"));
         rejected(() -> new Table().column("a", LONG, "\udc00"));
         rejected(() -> new KayCue(Map.of("T", new Table().column("a", LONG, "b").column("b", LONG))));
         rejected(() -> new Table().column(null, LONG));
@@ -239,6 +239,23 @@ class UnitTest {
         rejected(() -> ColumnType.fromName("integer"));
         rejected(() -> TimeUnit.fromName("minutes"));
         rejected(() -> TimeUnit.fromName(null));
+        rejected(() -> Storage.fromName("Text"));
+        rejected(() -> new Table().column("a", BOOL, (Storage) null));
+        rejected(() -> new Table().key(null));
+        rejected(() -> new KayCue(Map.of("T", new Table().column("a", LONG, Storage.TEXT))));
+        rejected(() -> new KayCue(Map.of("T", new Table().column("a", LONG).key("b"))));
+    }
+
+    @Test
+    void readsBooleansThatAreStoredAsTextAndCarriesTheKey() {
+        KayCue other = new KayCue(Map.of("Runs", new Table().column("id", LONG).column("failed", BOOL, Storage.TEXT).key("id")));
+        UserQueries user = other.forUser(Map.of("Runs", Access.where("failed", true)));
+        CompiledQuery query = user.compile("Runs | project failed", Dialect.SQLITE);
+        assertEquals(List.of("true"), query.params());
+        assertEquals(List.of(new CompiledQuery.Column("failed", BOOL)), query.columns());
+        assertEquals(new CompiledQuery.Column("kaycue_key", LONG), query.key());
+        assertEquals(null, user.compile("Runs | count", Dialect.SQLITE).key());
+        rejected(() -> other.forUser(Map.of("Runs", Access.allRows().hide("id"))));
     }
 
     @Test
@@ -396,10 +413,10 @@ class UnitTest {
     @Test
     void jdbcSqlRejectsUnexpectedPlaceholders() {
         for (String sql : List.of("$2", "$1 $1", "$1 $3", "$01", "$", "$$a$$", "$1", "$1 $2 $3", "$1 $2 ?", "$1 $2 'a", "$1 \"$2")) {
-            CompiledQuery query = new CompiledQuery(Dialect.POSTGRES, sql, List.of(1L, 2L), List.of());
+            CompiledQuery query = new CompiledQuery(Dialect.POSTGRES, sql, List.of(1L, 2L), List.of(), null);
             assertThrows(IllegalStateException.class, query::jdbcSql, sql);
         }
-        CompiledQuery query = new CompiledQuery(Dialect.POSTGRES, "$1,$2", List.of(1L, 2L), List.of());
+        CompiledQuery query = new CompiledQuery(Dialect.POSTGRES, "$1,$2", List.of(1L, 2L), List.of(), null);
         assertEquals("?,?", query.jdbcSql());
     }
 

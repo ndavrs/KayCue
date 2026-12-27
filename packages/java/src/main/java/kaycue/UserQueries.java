@@ -44,11 +44,14 @@ public final class UserQueries {
         }
         List<CompiledQuery.Column> columns = new ArrayList<>();
         for (JsonElement element : response.getAsJsonArray("columns")) {
-            JsonObject column = element.getAsJsonObject();
-            ColumnType type = ColumnType.fromName(column.get("type").getAsString());
-            columns.add(new CompiledQuery.Column(column.get("name").getAsString(), type));
+            columns.add(column(element.getAsJsonObject()));
         }
-        return new CompiledQuery(dialect, response.get("sql").getAsString(), params, columns);
+        CompiledQuery.Column key = response.get("key").isJsonNull() ? null : column(response.getAsJsonObject("key"));
+        return new CompiledQuery(dialect, response.get("sql").getAsString(), params, columns, key);
+    }
+
+    private static CompiledQuery.Column column(JsonObject column) {
+        return new CompiledQuery.Column(column.get("name").getAsString(), ColumnType.fromName(column.get("type").getAsString()));
     }
 
     private static Object param(JsonElement param) {

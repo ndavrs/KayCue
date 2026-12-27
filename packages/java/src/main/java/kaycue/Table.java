@@ -16,6 +16,7 @@ import com.google.gson.JsonObject;
 public final class Table {
     private JsonArray source;
     private final JsonArray columns = new JsonArray();
+    private JsonElement key;
 
     /**
      * Sets the name in the database, one part at a time, such as {@code source("public", "events")}.
@@ -63,6 +64,34 @@ public final class Table {
         return add(name, type, options);
     }
 
+    /** Adds a column that the database stores in another form. The name must match the database exactly. */
+    public Table column(String name, ColumnType type, Storage storage) {
+        return add(name, type, storageOptions(name, storage));
+    }
+
+    /**
+     * Adds a column that the database stores in another form, under another name.
+     *
+     * @param name the name in KQL, which results and access rules also use
+     * @param source the name in the database
+     */
+    public Table column(String name, ColumnType type, Storage storage, String source) {
+        JsonObject options = storageOptions(name, storage);
+        options.add("source", Wire.string(source, "The source name of the column '" + name + "'"));
+        return add(name, type, options);
+    }
+
+    /**
+     * Names the column that identifies a row, such as {@code id}. Results then have its value for every row, even if
+     * the query drops the column. An access rule cannot hide it. {@link CompiledQuery#key} describes it.
+     *
+     * @param column the KQL name of a column
+     */
+    public synchronized Table key(String column) {
+        key = Wire.string(column, "The key of a table");
+        return this;
+    }
+
     /**
      * Declares a path that the values of a {@code DYNAMIC} column usually have. This only helps
      * {@link UserQueries#complete} and {@link UserQueries#hover}, and changes no query.
@@ -105,6 +134,15 @@ public final class Table {
         return options;
     }
 
+    private static JsonObject storageOptions(String name, Storage storage) {
+        if (storage == null) {
+            throw new KayCueConfigException("The storage of the column '" + name + "' is null.");
+        }
+        JsonObject options = new JsonObject();
+        options.addProperty("storage", storage.wireName);
+        return options;
+    }
+
     private synchronized Table add(String name, ColumnType type, JsonObject options) {
         if (type == null) {
             throw new KayCueConfigException("The column '" + name + "' has no type.");
@@ -124,6 +162,9 @@ public final class Table {
         table.add("name", Wire.string(name, "A table name"));
         table.add("source", source == null ? Wire.strings(new String[] {name}, "A table name") : source.deepCopy());
         table.add("columns", columns.deepCopy());
+        if (key != null) {
+            table.add("key", key);
+        }
         return table;
     }
 }
