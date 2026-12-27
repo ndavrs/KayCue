@@ -25,6 +25,7 @@ type response struct {
 	SQL         string           `json:"sql"`
 	Params      params           `json:"params"`
 	Columns     []Column         `json:"columns"`
+	Key         *Column          `json:"key"`
 	Diagnostics []Diagnostic     `json:"diagnostics"`
 	Replace     Span             `json:"replace"`
 	Items       []CompletionItem `json:"items"`

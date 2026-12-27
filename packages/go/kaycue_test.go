@@ -321,6 +321,11 @@ func TestInvalidSchema(t *testing.T) {
 		"invalid source name": {"T": {Columns: []kaycue.Column{{Name: "a", Type: kaycue.Long, Source: "\xff"}}}},
 		"repeated source":     {"T": {Columns: []kaycue.Column{{Name: "a", Type: kaycue.Long, Source: "b"}, {Name: "b", Type: kaycue.Long}}}},
 		"unit of a long":      {"T": {Columns: []kaycue.Column{{Name: "a", Type: kaycue.Long, Unit: kaycue.Seconds}}}},
+		"unknown storage":     {"T": {Columns: []kaycue.Column{{Name: "a", Type: kaycue.Bool, Storage: "Text"}}}},
+		"invalid storage":     {"T": {Columns: []kaycue.Column{{Name: "a", Type: kaycue.Bool, Storage: "\xff"}}}},
+		"storage of a long":   {"T": {Columns: []kaycue.Column{{Name: "a", Type: kaycue.Long, Storage: kaycue.Text}}}},
+		"unknown key":         {"T": {Columns: long, Key: "b"}},
+		"invalid key":         {"T": {Columns: long, Key: "\xff"}},
 		"duplicate column":    {"T": {Columns: append(long, long...)}},
 		"empty source":        {"T": {Source: []string{}, Columns: long}},
 		"empty source part":   {"T": {Source: []string{""}, Columns: long}},
@@ -347,6 +352,22 @@ func TestTimesStoredAsIntegers(t *testing.T) {
 	equal(t, out.Columns, []kaycue.Column{
 		{Name: "id", Type: kaycue.Long}, {Name: "ts", Type: kaycue.DateTime}, {Name: "d", Type: kaycue.Timespan},
 	})
+}
+
+func TestTextBooleansAndKey(t *testing.T) {
+	k := must(kaycue.New(map[string]kaycue.Table{"Runs": {Columns: []kaycue.Column{
+		{Name: "id", Type: kaycue.Long}, {Name: "failed", Type: kaycue.Bool, Storage: kaycue.Text},
+	}, Key: "id"}}))
+	user := must(k.ForUser(rules{"Runs": kaycue.Where(kaycue.Equals("failed", true))}))
+	out := must(user.Compile("Runs | project failed", kaycue.SQLite))
+	equal(t, out.Params, []any{"true"})
+	equal(t, out.Columns, []kaycue.Column{{Name: "failed", Type: kaycue.Bool}})
+	equal(t, out.Key, &kaycue.Column{Name: "kaycue_key", Type: kaycue.Long})
+	if key := must(user.Compile("Runs | count", kaycue.SQLite)).Key; key != nil {
+		t.Error(key)
+	}
+	_, err := k.ForUser(rules{"Runs": kaycue.AllRows().Hide("id")})
+	isConfigError(t, "hidden key", err)
 }
 
 func TestKnownPaths(t *testing.T) {

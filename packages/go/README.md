@@ -117,6 +117,7 @@ Treat these rules as one layer of protection. A user may learn something about h
 | Type | Postgres | MySQL | SQLite |
 |---|---|---|---|
 | `Bool` | `boolean` | `TINYINT(1)`, `BIT(1)` | `INTEGER` holding 0 or 1 |
+| `Bool` stored as text | any text type holding `true` or `false` | the same | `TEXT` holding `true` or `false` |
 | `Long` | `smallint`, `integer`, `bigint` | signed integer types | `INTEGER` |
 | `Real` | any numeric type | any numeric type | `REAL`, `NUMERIC` |
 | `String` | `text`, `varchar`, `char` | any text type | `TEXT` |
@@ -136,9 +137,17 @@ Columns: []kaycue.Column{
 
 Users then write queries such as `where created_at > ago(1h) and duration > 30s`. The results do not show the unit: a `DateTime` looks like any other, and a `Timespan` is always a whole number of microseconds.
 
+If the database stores a `Bool` as the text `true` or `false`, declare that with `Storage: kaycue.Text`:
+
+```go
+Columns: []kaycue.Column{{Name: "failed", Type: kaycue.Bool, Storage: kaycue.Text}}
+```
+
+Users then write `where failed`, and the results look like any other `Bool`. Any other text, such as `TRUE`, makes a query that reads it fail. A condition such as `where failed` or `where not(failed)` only skips such a row, because it compares the stored text so that the database can use an index.
+
 SQLite has no datetime type. KayCue reads text such as `2024-01-31`, `2024-01-31 10:30:00`, and `2024-01-31T10:30:00.5+05:30`, and treats it as UTC if it has no offset. Numbers, such as Unix timestamps, need a unit. If a query reads one without it, SQLite reports an "integer overflow" error, because it has no other way to report a bad value.
 
-Some comparisons cannot use an index: `String` and `Real` columns on MySQL, and `Real` columns and `DateTime` columns without a unit on SQLite. For large tables, use a `Long` column, or a `DateTime` with a unit, in `Where`.
+Some comparisons cannot use an index: `String`, `Real`, and text `Bool` columns on MySQL, and `Real` columns and `DateTime` columns without a unit on SQLite. For large tables, use a `Long` column, or a `DateTime` with a unit, in `Where`.
 
 ### Query JSON
 
@@ -182,6 +191,24 @@ Columns: []kaycue.Column{
 ```
 
 Queries, results, error messages, and access rules use only the KQL name. Two columns of a table cannot have the same source, because hiding one of them would leave its data visible in the other.
+
+### Identify the rows of a result
+
+An application often opens a record when the user clicks a row, but the query can drop the column that identifies it. If you name that column as the `Key` of the table, every row has its value:
+
+```go
+"Runs": {
+	Columns: []kaycue.Column{{Name: "id", Type: kaycue.Long}, {Name: "name", Type: kaycue.String}},
+	Key:     "id",
+}
+```
+
+```go
+query, err := user.Compile("Runs | project name", kaycue.SQLite)
+// Each row has the id as one more value after query.Columns. Scan it too, but do not show it.
+```
+
+The database returns the key after the other columns. Its name is never the name of another column, so it can differ between queries. After `summarize`, `distinct`, and `count`, each row stands for several rows of the table, so `query.Key` is nil. An access rule cannot hide the key.
 
 ### Read the results
 

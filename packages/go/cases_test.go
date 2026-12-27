@@ -18,6 +18,7 @@ type wireTable struct {
 	Name    string
 	Source  []string
 	Columns [][]any
+	Key     string
 }
 
 type wireRule struct {
@@ -47,6 +48,8 @@ func toSchema(tables []wireTable) map[string]kaycue.Table {
 				options := c[2].(map[string]any)
 				unit, _ := options["unit"].(string)
 				column.Unit = kaycue.TimeUnit(unit)
+				storage, _ := options["storage"].(string)
+				column.Storage = kaycue.Storage(storage)
 				column.Source, _ = options["source"].(string)
 				pairs, _ := options["paths"].([]any)
 				for _, pair := range pairs {
@@ -56,7 +59,7 @@ func toSchema(tables []wireTable) map[string]kaycue.Table {
 			}
 			columns = append(columns, column)
 		}
-		schema[table.Name] = kaycue.Table{Source: table.Source, Columns: columns, Paths: paths}
+		schema[table.Name] = kaycue.Table{Source: table.Source, Columns: columns, Paths: paths, Key: table.Key}
 	}
 	return schema
 }
@@ -156,7 +159,7 @@ func send(shared *kaycue.KayCue, r request) (map[string]any, error) {
 			}
 			params = append(params, p)
 		}
-		return map[string]any{"sql": out.SQL, "params": params, "columns": out.Columns}, nil
+		return map[string]any{"sql": out.SQL, "params": params, "columns": out.Columns, "key": out.Key}, nil
 	case "check":
 		found, err := user.Check(r.Query)
 		return diagnostics(found), err

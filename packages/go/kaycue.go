@@ -52,6 +52,12 @@ const (
 	Microseconds TimeUnit = "microseconds"
 )
 
+// Storage is a form in which the database stores the values of a column.
+type Storage string
+
+// Text stores a [Bool] as the text "true" or "false".
+const Text Storage = "text"
+
 // Column is a table column, or a column in the result of a query.
 type Column struct {
 	// Name is the name in KQL. Without a Source, the name of a table column must match the database exactly.
@@ -61,6 +67,9 @@ type Column struct {
 	// units. For a DateTime, the number counts from 1970-01-01 UTC. If it is empty, the column has the
 	// database's own type. It is always empty in the result of a query.
 	Unit TimeUnit `json:"unit,omitempty"`
+	// Storage means that the database stores the column in another form, such as a [Bool] as [Text]. If
+	// it is empty, the column has the database's own type. It is always empty in the result of a query.
+	Storage Storage `json:"storage,omitempty"`
 	// Source is the name of a table column in the database, if it differs from Name. Access rules
 	// always use Name. It is always empty in the result of a query.
 	Source string `json:"source,omitempty"`
@@ -75,6 +84,10 @@ type Table struct {
 	Columns []Column
 	// Paths lists paths inside the Dynamic columns. It can be nil.
 	Paths []KnownPath
+	// Key is the KQL name of the column that identifies a row, such as "id". Results then have its
+	// value for every row, even if the query drops the column. An access rule cannot hide it. It can be
+	// empty.
+	Key string
 }
 
 // KnownPath describes a path that the values of a [Dynamic] column usually have. It only helps
@@ -137,6 +150,10 @@ type CompiledQuery struct {
 	Params []any
 	// Columns describes the result.
 	Columns []Column
+	// Key is the column that identifies the table row behind each result row. The database returns it as
+	// one more column after Columns, and the user did not ask for it, so do not show it. Its name can
+	// differ between queries. It is nil if the table has no Key, and after summarize, distinct, and count.
+	Key *Column
 }
 
 // CompletionItem is one suggestion.
@@ -179,19 +196,23 @@ func New(tables map[string]Table) (*KayCue, error) {
 		Name    string   `json:"name"`
 		Source  []string `json:"source"`
 		Columns [][]any  `json:"columns"`
+		Key     string   `json:"key,omitempty"`
 	}
 	wire := []wireTable{}
 	for _, name := range slices.Sorted(maps.Keys(tables)) {
-		table := wireTable{name, tables[name].Source, [][]any{}}
+		table := wireTable{name, tables[name].Source, [][]any{}, tables[name].Key}
 		if table.Source == nil {
 			table.Source = []string{name}
 		}
-		texts := append([]string{name}, table.Source...)
+		texts := append([]string{name, table.Key}, table.Source...)
 		for _, c := range tables[name].Columns {
 			column := []any{c.Name, c.Type}
 			options := message{}
 			if c.Unit != "" {
 				options["unit"] = c.Unit
+			}
+			if c.Storage != "" {
+				options["storage"] = c.Storage
 			}
 			if c.Source != "" {
 				options["source"] = c.Source
@@ -209,7 +230,7 @@ func New(tables map[string]Table) (*KayCue, error) {
 				column = append(column, options)
 			}
 			table.Columns = append(table.Columns, column)
-			texts = append(texts, c.Name, string(c.Type), string(c.Unit), c.Source)
+			texts = append(texts, c.Name, string(c.Type), string(c.Unit), string(c.Storage), c.Source)
 		}
 		for _, p := range tables[name].Paths {
 			if !slices.ContainsFunc(tables[name].Columns, func(c Column) bool { return c.Name == p.Column }) {
@@ -326,7 +347,7 @@ func (u *UserQueries) Compile(query string, dialect Dialect) (*CompiledQuery, er
 	if len(r.Diagnostics) > 0 {
 		return nil, &KQLError{fromWire(query, r.Diagnostics)}
 	}
-	return &CompiledQuery{r.SQL, r.Params, r.Columns}, nil
+	return &CompiledQuery{r.SQL, r.Params, r.Columns, r.Key}, nil
 }
 
 // Check returns the errors in a query, or an empty slice.
